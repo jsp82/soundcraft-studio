@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioWaveform,
   Check,
+  ChevronRight,
   FileAudio,
   FileText,
   MessageSquareText,
@@ -55,22 +56,34 @@ const STORAGE_API_KEY = 'soundcraft.geminiApiKey';
 const STORAGE_HISTORY = 'soundcraft.history';
 const STORAGE_SELECTED_MODEL = 'soundcraft.selectedModelId';
 
-const CHANNELS: Array<{
+const PIPELINE_CHANNELS: Array<{
   id: MenuTab;
+  step: number;
   label: string;
   icon: React.ReactNode;
 }> = [
-  { id: 'lyrics', label: '장르별 가사', icon: <FileText size={16} className="channel-icon" /> },
-  { id: 'vibe', label: '감성 문구 변환', icon: <MessageSquareText size={16} className="channel-icon" /> },
-  { id: 'builder', label: '테마 패치 빌더', icon: <SlidersHorizontal size={16} className="channel-icon" /> },
-  { id: 'lyric-studio', label: '패치 + 가사 스튜디오', icon: <FileAudio size={16} className="channel-icon" /> },
+  { id: 'lyrics', step: 1, label: '1. 가사 생성', icon: <FileText size={15} className="channel-icon" /> },
+  { id: 'builder', step: 2, label: '2. 테마 빌더', icon: <SlidersHorizontal size={15} className="channel-icon" /> },
+  { id: 'lyric-studio', step: 3, label: '3. Suno AI 프롬프트', icon: <FileAudio size={15} className="channel-icon" /> },
 ];
+
+const EXTRA_CHANNEL: {
+  id: MenuTab;
+  label: string;
+  icon: React.ReactNode;
+} = {
+  id: 'vibe',
+  label: '감성 문구 변환',
+  icon: <MessageSquareText size={15} className="channel-icon" />,
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MenuTab>('lyrics');
   const [platform, setPlatform] = useState<TargetPlatform>('suno');
   const [studioPatch, setStudioPatch] = useState<StudioPatch>(DEFAULT_PATCH);
   const [customLyrics, setCustomLyrics] = useState('');
+  const [finalStyleOverride, setFinalStyleOverride] = useState('');
+  const [finalExcludeOverride, setFinalExcludeOverride] = useState('');
 
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
@@ -171,8 +184,16 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeTab]);
 
+  const handlePatchChange = (nextPatch: StudioPatch) => {
+    setStudioPatch(nextPatch);
+    setFinalStyleOverride('');
+    setFinalExcludeOverride('');
+  };
+
   const handlePlatformChange = (nextPlatform: TargetPlatform) => {
     setPlatform(nextPlatform);
+    setFinalStyleOverride('');
+    setFinalExcludeOverride('');
     setResult((prev) => {
       if (!prev || prev.platform === nextPlatform) return prev;
       if (prev.engineUsed === 'local' && prev.extractedPatch) {
@@ -183,8 +204,8 @@ export default function App() {
         return {
           ...prev,
           platform: nextPlatform,
-          stylePrompt,
-          excludePrompt,
+          stylePrompt: prev.sourceTab === 'lyrics' ? '' : stylePrompt,
+          excludePrompt: prev.sourceTab === 'lyrics' ? '' : excludePrompt,
         };
       }
       return prev;
@@ -209,8 +230,44 @@ export default function App() {
   };
 
   const commitResult = (next: PromptResult) => {
-    setResult(next);
-    setHistory((prev) => [next, ...prev.filter((item) => item.id !== next.id)].slice(0, 12));
+    const withOriginal: PromptResult = {
+      ...next,
+      originalLyrics: next.originalLyrics ?? next.lyrics,
+    };
+    setResult(withOriginal);
+    // Keep Stage 1 generated lyrics synced for Stage 2 -> Stage 3 pipeline
+    if (withOriginal.sourceTab === 'lyrics' && withOriginal.lyrics.trim()) {
+      setCustomLyrics(withOriginal.lyrics);
+    }
+    // Keep Stage 2 / Stage 3 generated style prompts synced into Stage 3 Export Desk
+    if (
+      (withOriginal.sourceTab === 'builder' || withOriginal.sourceTab === 'lyric-studio') &&
+      withOriginal.stylePrompt.trim()
+    ) {
+      setFinalStyleOverride(withOriginal.stylePrompt);
+      setFinalExcludeOverride(withOriginal.excludePrompt);
+    }
+    setHistory((prev) =>
+      [withOriginal, ...prev.filter((item) => item.id !== withOriginal.id)].slice(0, 12),
+    );
+  };
+
+  const handleUpdateResultLyrics = (nextLyrics: string) => {
+    setResult((prev) => {
+      if (!prev) return prev;
+      const updated: PromptResult = {
+        ...prev,
+        originalLyrics: prev.originalLyrics ?? prev.lyrics,
+        lyrics: nextLyrics,
+      };
+      if (updated.sourceTab === 'lyrics' || updated.sourceTab === 'lyric-studio') {
+        setCustomLyrics(nextLyrics);
+      }
+      setHistory((hist) =>
+        hist.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      return updated;
+    });
   };
 
   const runWithSelectedModel = async (
@@ -280,13 +337,13 @@ export default function App() {
     commitResult(localRunner());
   };
 
-  // Menu 1 handler
+  // Step 1 handler: Lyrics Generation
   const handleGenerateLyrics = (req: LyricRequest, variationSeed: number) => {
     void runWithSelectedModel(
       (modelId, modelLabel) =>
         generateLyricsWithGemini(apiKey, modelId, modelLabel, req, platform),
       () => buildMasterPromptForLyrics(req, platform),
-      () => generateLocalLyrics(req, platform, variationSeed),
+      () => generateLocalLyrics(req, platform, variationSeed, studioPatch),
     );
   };
 
@@ -325,11 +382,12 @@ export default function App() {
     );
   };
 
-  // Menu 4 handler
-  const handleGenerateLyricStudio = (
-    autoStructure: boolean,
-    customDirective: string,
-  ) => {
+  // Step 3 handler: Refine Final Suno AI Prompt with selected model
+  const handleRefineFinalSuno = () => {
+    if (!customLyrics.trim()) {
+      handleGeneratePatch('');
+      return;
+    }
     void runWithSelectedModel(
       (modelId, modelLabel) =>
         generateLyricStudioWithGemini(
@@ -339,24 +397,24 @@ export default function App() {
           studioPatch,
           customLyrics,
           platform,
-          autoStructure,
-          customDirective,
+          true,
+          '',
         ),
       () =>
         buildMasterPromptForLyricStudio(
           studioPatch,
           customLyrics,
           platform,
-          autoStructure,
-          customDirective,
+          true,
+          '',
         ),
       () =>
         generateFromPatchAndLyrics(
           studioPatch,
           customLyrics,
           platform,
-          autoStructure,
-          customDirective,
+          true,
+          '',
         ),
     );
   };
@@ -384,43 +442,36 @@ export default function App() {
     setWebAiContext(buildMasterPromptForPatch(studioPatch, platform, customNote));
   };
 
-  // Menu 4 Web AI handler
-  const handleWebAiLyricStudio = (
-    autoStructure: boolean,
-    customDirective: string,
-  ) => {
-    setWebAiContext(
-      buildMasterPromptForLyricStudio(
-        studioPatch,
-        customLyrics,
-        platform,
-        autoStructure,
-        customDirective,
-      ),
-    );
-  };
-
-  // Bridge: Menu 1 -> Menu 4
-  const handleSendLyricsToStudio = (lyrics: string, patch?: StudioPatch) => {
-    setCustomLyrics(lyrics);
-    if (patch) {
-      setStudioPatch({ ...patch, instrumental: false });
-    }
-    setActiveTab('lyric-studio');
-    showToast('가사와 추천 스타일을 4번 스튜디오로 불러왔습니다');
-  };
-
-  // Bridge: Menu 2 -> Menu 3
-  const handleApplyPatchToBuilder = (patch: StudioPatch) => {
-    setStudioPatch(patch);
+  // Pipeline Bridge: Step 1 -> Step 2 (Theme Builder)
+  const handleProceedToBuilder = (lyrics: string) => {
+    if (lyrics.trim()) setCustomLyrics(lyrics);
     setActiveTab('builder');
-    showToast('추출된 음악 설정을 3번 패치 빌더에 적용했습니다');
+    showToast('가사가 연동되었습니다. 2단계 테마 빌더에서 장르·악기·보컬을 선택하세요');
+  };
+
+  // Pipeline Bridge: Step 2 -> Step 3 (Suno AI Prompt)
+  const handleProceedToSunoPrompt = (lyrics?: string) => {
+    if (lyrics && lyrics.trim()) setCustomLyrics(lyrics);
+    setActiveTab('lyric-studio');
+    showToast('3단계 Suno AI 최종 프롬프트 결과 화면으로 이동했습니다');
+  };
+
+  // Bridge: Vibe -> Step 2 (Theme Builder)
+  const handleApplyPatchToBuilder = (patch: StudioPatch) => {
+    handlePatchChange(patch);
+    setActiveTab('builder');
+    showToast('추출된 음악 설정을 2단계 테마 빌더에 적용했습니다');
   };
 
   const patchCount =
     studioPatch.genres.length +
     studioPatch.instruments.length +
     studioPatch.moods.length;
+
+  const customLyricsLineCount = customLyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => Boolean(l) && !/^\[.*\]$/.test(l)).length;
 
   return (
     <div className="studio-shell">
@@ -437,21 +488,34 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="channel-nav" aria-label="스튜디오 메뉴">
-            {CHANNELS.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                className={`channel-btn ${activeTab === ch.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(ch.id)}
-              >
-                {ch.icon}
-                <span>{ch.label}</span>
-                {ch.id === 'lyric-studio' && patchCount > 0 && (
-                  <span className="channel-badge">{patchCount}</span>
+          <nav className="channel-nav" aria-label="스튜디오 생성 프로세스">
+            {PIPELINE_CHANNELS.map((ch, idx) => (
+              <React.Fragment key={ch.id}>
+                <button
+                  type="button"
+                  className={`channel-btn ${activeTab === ch.id ? 'active' : ''}`}
+                  onClick={() => setActiveTab(ch.id)}
+                >
+                  {ch.icon}
+                  <span>{ch.label}</span>
+                  {ch.id === 'lyric-studio' && patchCount > 0 && (
+                    <span className="channel-badge">{patchCount}</span>
+                  )}
+                </button>
+                {idx < PIPELINE_CHANNELS.length - 1 && (
+                  <ChevronRight size={14} className="pipeline-chevron" aria-hidden="true" />
                 )}
-              </button>
+              </React.Fragment>
             ))}
+            <span className="channel-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className={`channel-btn ${activeTab === EXTRA_CHANNEL.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(EXTRA_CHANNEL.id)}
+            >
+              {EXTRA_CHANNEL.icon}
+              <span>{EXTRA_CHANNEL.label}</span>
+            </button>
           </nav>
 
           <div className="engine-controls">
@@ -470,12 +534,14 @@ export default function App() {
         </div>
       </header>
 
-      <main className="workspace-grid">
+      <main className={`workspace-grid ${activeTab === 'lyric-studio' ? 'wide-single' : ''}`}>
         <div>
           {activeTab === 'lyrics' && (
             <LyricGeneratorPanel
               onGenerate={handleGenerateLyrics}
               onSendToWebAi={handleWebAiLyrics}
+              onGoToThemeBuilder={() => setActiveTab('builder')}
+              currentBpm={studioPatch.bpm}
               isLoading={isLoading}
             />
           )}
@@ -491,10 +557,11 @@ export default function App() {
           {activeTab === 'builder' && (
             <PatchBuilderPanel
               patch={studioPatch}
-              onChangePatch={setStudioPatch}
+              onChangePatch={handlePatchChange}
               onGenerate={handleGeneratePatch}
               onSendToWebAi={handleWebAiPatch}
               onGoToLyricStudio={() => setActiveTab('lyric-studio')}
+              lyricsLineCount={customLyricsLineCount}
               isLoading={isLoading}
             />
           )}
@@ -502,36 +569,44 @@ export default function App() {
           {activeTab === 'lyric-studio' && (
             <LyricStudioPanel
               patch={studioPatch}
-              onChangePatch={setStudioPatch}
               customLyrics={customLyrics}
-              onChangeLyrics={setCustomLyrics}
-              onGenerate={handleGenerateLyricStudio}
-              onSendToWebAi={handleWebAiLyricStudio}
+              platform={platform}
+              onChangePlatform={handlePlatformChange}
+              finalStyleOverride={finalStyleOverride}
+              finalExcludeOverride={finalExcludeOverride}
+              activeModelLabel={selectedModel.label}
+              onRefineWithAi={handleRefineFinalSuno}
               onGoToBuilder={() => setActiveTab('builder')}
+              onGoToLyrics={() => setActiveTab('lyrics')}
+              onNotify={showToast}
               isLoading={isLoading}
             />
           )}
         </div>
 
-        <OutputMonitor
-          result={result}
-          platform={platform}
-          onChangePlatform={handlePlatformChange}
-          isLoading={isLoading}
-          error={error}
-          history={history}
-          onSelectHistory={(item) => {
-            setResult(item);
-            setPlatform(item.platform);
-          }}
-          onClearHistory={() => {
-            setHistory([]);
-            showToast('생성 기록을 모두 비웠습니다');
-          }}
-          onSendLyricsToStudio={handleSendLyricsToStudio}
-          onApplyPatchToBuilder={handleApplyPatchToBuilder}
-          onNotify={showToast}
-        />
+        {activeTab !== 'lyric-studio' && (
+          <OutputMonitor
+            result={result}
+            platform={platform}
+            onChangePlatform={handlePlatformChange}
+            isLoading={isLoading}
+            error={error}
+            history={history}
+            onSelectHistory={(item) => {
+              setResult(item);
+              setPlatform(item.platform);
+            }}
+            onClearHistory={() => {
+              setHistory([]);
+              showToast('생성 기록을 모두 비웠습니다');
+            }}
+            onUpdateResultLyrics={handleUpdateResultLyrics}
+            onProceedToBuilder={handleProceedToBuilder}
+            onProceedToSunoPrompt={handleProceedToSunoPrompt}
+            onApplyPatchToBuilder={handleApplyPatchToBuilder}
+            onNotify={showToast}
+          />
+        )}
       </main>
 
       <SettingsModal

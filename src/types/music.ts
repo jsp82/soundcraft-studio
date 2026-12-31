@@ -27,6 +27,34 @@ export type LyricLanguage = 'ko' | 'en' | 'mix';
 
 export type SongStructurePreset = 'standard' | 'ballad-arc' | 'rap-focused' | 'rap-hook';
 
+export type LyricPerspective = 'first-to-you' | 'first-solo' | 'we-together' | 'third-person';
+
+export type LyricSpeechTone = 'casual' | 'polite' | 'mixed';
+
+export type SectionKind =
+  | 'intro'
+  | 'verse'
+  | 'pre-chorus'
+  | 'chorus'
+  | 'hook'
+  | 'interlude'
+  | 'bridge'
+  | 'final-chorus'
+  | 'outro';
+
+export interface CustomSongSection {
+  uid: string;
+  kind: SectionKind;
+  name: string;
+  tag: string;
+  includeLyrics: boolean;
+  lineCount: number;
+  barCount: number;
+  role: string;
+  energy: 1 | 2 | 3 | 4 | 5;
+  accent?: boolean;
+}
+
 export interface CatalogTag {
   id: string;
   label: string;
@@ -60,10 +88,15 @@ export interface LyricStyleOption {
 
 export interface LyricRequest {
   topic: string;
-  genreId: string;
+  topicMode: 'short' | 'long';
+  genreId?: string;
   language: LyricLanguage;
   structure: SongStructurePreset;
+  sections: CustomSongSection[];
   writingStyles: string[];
+  lyricTechniques: string[];
+  perspective: LyricPerspective;
+  speechTone: LyricSpeechTone;
   moodNote: string;
   extraKeywords: string;
 }
@@ -78,6 +111,7 @@ export interface PromptResult {
   stylePrompt: string;
   excludePrompt: string;
   lyrics: string;
+  originalLyrics?: string;
   metaSummary: {
     bpm: number;
     key: string;

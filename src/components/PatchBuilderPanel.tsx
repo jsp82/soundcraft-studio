@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Flame,
   Gauge,
+  Info,
   Mic,
   Piano,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
   STUDIO_PRESETS,
   TEXTURE_TAGS,
   VOCAL_TAGS,
+  getTagById,
 } from '../data/musicCatalog';
 import { CatalogTag, StudioPatch } from '../types/music';
 
@@ -32,6 +34,7 @@ interface PatchBuilderPanelProps {
   onGenerate: (customNote: string) => void;
   onSendToWebAi: (customNote: string) => void;
   onGoToLyricStudio: () => void;
+  lyricsLineCount: number;
   isLoading: boolean;
 }
 
@@ -53,6 +56,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
   onGenerate,
   onSendToWebAi,
   onGoToLyricStudio,
+  lyricsLineCount,
   isLoading,
 }) => {
   const [customNote, setCustomNote] = useState('');
@@ -120,19 +124,85 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
     onGenerate(customNote);
   };
 
+  const selectedEntries: Array<{
+    field: 'genres' | 'instruments' | 'moods' | 'vocals' | 'textures';
+    categoryLabel: string;
+    tag: CatalogTag;
+  }> = [
+    ...patch.genres.map((id) => ({ field: 'genres' as const, categoryLabel: '장르', tag: getTagById(id) })),
+    ...patch.instruments.map((id) => ({ field: 'instruments' as const, categoryLabel: '악기', tag: getTagById(id) })),
+    ...patch.moods.map((id) => ({ field: 'moods' as const, categoryLabel: '분위기', tag: getTagById(id) })),
+    ...(patch.instrumental
+      ? []
+      : patch.vocals.map((id) => ({ field: 'vocals' as const, categoryLabel: '보컬', tag: getTagById(id) }))),
+    ...patch.textures.map((id) => ({ field: 'textures' as const, categoryLabel: '질감', tag: getTagById(id) })),
+  ].filter(
+    (entry): entry is {
+      field: 'genres' | 'instruments' | 'moods' | 'vocals' | 'textures';
+      categoryLabel: string;
+      tag: CatalogTag;
+    } => Boolean(entry.tag),
+  );
+
   return (
     <form className="console-deck" onSubmit={handleSubmit}>
       <div className="deck-header">
         <div>
-          <h2 className="deck-title">멀티 테마 음악 패치 빌더</h2>
+          <h2 className="deck-title">2. 테마 빌더</h2>
           <p className="deck-desc">
-            최신 트렌드 포함 137개 음악 요소를 조합하세요. 선택한 설정은 4번 가사 스튜디오에 그대로 연동됩니다.
+            장르·악기·분위기·보컬·질감({GENRE_TAGS.length + INSTRUMENT_TAGS.length + MOOD_TAGS.length + VOCAL_TAGS.length + TEXTURE_TAGS.length}종)을 선택해 스타일 프롬프트만 깔끔하게 생성하세요.
           </p>
         </div>
-        <button type="button" className="btn-ghost" onClick={handleReset}>
-          <RotateCcw size={14} />
-          초기화
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className={`sync-status-pill ${lyricsLineCount > 0 ? 'ready' : ''}`}>
+            {lyricsLineCount > 0 ? `1단계 가사 ${lyricsLineCount}줄 연동됨` : '1단계 가사 미작성'}
+          </span>
+          <button type="button" className="btn-ghost" onClick={handleReset}>
+            <RotateCcw size={14} />
+            초기화
+          </button>
+        </div>
+      </div>
+
+      {/* Selected Theme Explanation Inspector */}
+      <div className="selected-inspector" aria-label="선택한 테마 상세 설명">
+        <div className="selected-inspector-head">
+          <span className="field-label">
+            <Info size={15} />
+            선택한 테마 상세 설명 ({selectedEntries.length}개 · {patch.bpm} BPM · {patch.musicalKey})
+          </span>
+          <span className="field-hint">
+            항목을 선택하면 어떤 사운드·분위기인지 바로 설명이 표시됩니다
+          </span>
+        </div>
+        {selectedEntries.length > 0 ? (
+          <div className="inspector-list">
+            {selectedEntries.map(({ field, categoryLabel, tag }) => (
+              <div key={`${field}-${tag.id}`} className="inspector-row">
+                <span className={`inspector-cat ${field}`}>{categoryLabel}</span>
+                <div className="inspector-text">
+                  <div className="inspector-top-line">
+                    <strong>{tag.label}</strong>
+                    <code className="inspector-en">{tag.en}</code>
+                  </div>
+                  {tag.hint && <p className="inspector-hint">{tag.hint}</p>}
+                </div>
+                <button
+                  type="button"
+                  className="icon-tiny-btn"
+                  aria-label={`${tag.label} 선택 해제`}
+                  onClick={() => toggleItem(field, tag.id, 6)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="field-hint" style={{ margin: 0 }}>
+            아래에서 장르·악기·분위기·보컬을 선택하면 각 항목의 사운드 특징이 여기에 정리됩니다.
+          </p>
+        )}
       </div>
 
       {/* Quick Presets */}
@@ -276,7 +346,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
                 <button
                   key={tag.id}
                   type="button"
-                  title={tag.en}
+                  title={tag.hint ? `${tag.hint} (${tag.en})` : tag.en}
                   className={`patch-chip ${selected ? 'selected' : ''}`}
                   onClick={() => toggleItem('instruments', tag.id, 6)}
                 >
@@ -324,7 +394,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
                 <button
                   key={tag.id}
                   type="button"
-                  title={tag.en}
+                  title={tag.hint ? `${tag.hint} (${tag.en})` : tag.en}
                   className={`patch-chip ${selected ? 'selected' : ''}`}
                   onClick={() => toggleItem('moods', tag.id, 4)}
                 >
@@ -386,7 +456,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
                 <button
                   key={tag.id}
                   type="button"
-                  title={tag.en}
+                  title={tag.hint ? `${tag.hint} (${tag.en})` : tag.en}
                   disabled={patch.instrumental}
                   className={`patch-chip ${selected ? 'selected' : ''}`}
                   onClick={() => toggleItem('vocals', tag.id, 2)}
@@ -419,7 +489,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
                 <button
                   key={tag.id}
                   type="button"
-                  title={tag.en}
+                  title={tag.hint ? `${tag.hint} (${tag.en})` : tag.en}
                   className={`patch-chip ${selected ? 'selected' : ''}`}
                   onClick={() => toggleItem('textures', tag.id, 3)}
                 >
@@ -517,13 +587,9 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
 
       <div className="deck-actions">
         <div className="action-cluster">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={onGoToLyricStudio}
-          >
-            4번 가사 스튜디오 이동
-            <ArrowRight size={15} />
+          <button type="submit" className="btn-primary" disabled={isLoading}>
+            <Sparkles size={15} />
+            {isLoading ? '프롬프트 생성 중...' : '테마 프롬프트 생성'}
           </button>
           <button
             type="button"
@@ -535,9 +601,13 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
           </button>
         </div>
 
-        <button type="submit" className="btn-primary" disabled={isLoading}>
-          <Sparkles size={16} />
-          {isLoading ? '프롬프트 조합 중...' : '패치 프롬프트 생성'}
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onGoToLyricStudio}
+        >
+          다음: 3. Suno AI 프롬프트 보기
+          <ArrowRight size={16} />
         </button>
       </div>
     </form>

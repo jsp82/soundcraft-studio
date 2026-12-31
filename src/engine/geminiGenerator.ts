@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import {
-  GENRE_TAGS,
   LYRIC_STYLE_OPTIONS,
+  LYRIC_TECHNIQUE_OPTIONS,
   getTagById,
   getTagLabels,
 } from '../data/musicCatalog';
@@ -48,19 +48,19 @@ function parseJsonResponse(text: string): GeminiMusicPayload {
     .replace(/\s*```$/i, '')
     .trim();
   const parsed = JSON.parse(cleaned) as Partial<GeminiMusicPayload>;
-  if (!parsed.stylePrompt) {
-    throw new Error('AI 응답에 stylePrompt가 포함되지 않았습니다.');
+  if (!parsed.stylePrompt && !parsed.lyrics) {
+    throw new Error('AI 응답에 프롬프트나 가사가 포함되지 않았습니다.');
   }
   return {
     title: parsed.title || 'AI 생성 트랙',
-    stylePrompt: parsed.stylePrompt,
+    stylePrompt: parsed.stylePrompt || '',
     excludePrompt: parsed.excludePrompt || '',
     lyrics: parsed.lyrics || '',
     bpm: typeof parsed.bpm === 'number' ? parsed.bpm : undefined,
     key: parsed.key || undefined,
     productionNotes: Array.isArray(parsed.productionNotes)
       ? parsed.productionNotes
-      : ['Gemini AI 엔진으로 생성된 프로덕션 프롬프트입니다.'],
+      : ['Gemini AI 엔진으로 생성되었습니다.'],
   };
 }
 
@@ -128,7 +128,7 @@ export async function generateLyricsWithGemini(
   req: LyricRequest,
   platform: TargetPlatform,
 ): Promise<PromptResult> {
-  const genreTag = getTagById(req.genreId) ?? GENRE_TAGS[0];
+  const genreTag = req.genreId ? getTagById(req.genreId) : undefined;
   const langMap = {
     ko: 'Korean (natural, poetic Korean)',
     en: 'English',
@@ -148,28 +148,45 @@ export async function generateLyricsWithGemini(
     .map((s) => `${s.label} (${s.en})`)
     .join('; ');
 
+  const techniquesDesc = (req.lyricTechniques ?? [])
+    .map((id) => LYRIC_TECHNIQUE_OPTIONS.find((t) => t.id === id))
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    .map((t) => `${t.label} (${t.en})`)
+    .join('; ');
+
+  const customSectionSpec =
+    req.sections && req.sections.length > 0
+      ? req.sections
+          .map(
+            (s, i) =>
+              `  ${i + 1}. ${s.name} ${s.tag} | ${s.includeLyrics ? `Lyrics: ${s.lineCount} lines` : 'Instrumental ONLY (no lyrics)'} | ${s.barCount} bars | Role: ${s.role}`,
+          )
+          .join('\n')
+      : structureGuideMap[req.structure];
+
   const prompt = `Task: Write original, singable song lyrics and matching ${platform.toUpperCase()} style prompt.
-- Topic: ${req.topic}
-- Genre: ${genreTag.label} (${genreTag.en})
-- Language: ${langMap[req.language]}
-- Structure sequence (follow strictly): ${structureGuideMap[req.structure]}
+- Topic (${req.topicMode === 'long' ? 'detailed story' : 'concise topic'}): ${req.topic}
+${genreTag ? `- Reference Genre: ${genreTag.label} (${genreTag.en})\n` : '- Genre: Open / genre-agnostic (focus purely on strong lyrical storytelling matching the writing style)\n'}- Language: ${langMap[req.language]}
 - Lyric writing style(s): ${writingStylesDesc || 'Natural expression matching the genre and topic'}
+- Lyric techniques: ${techniquesDesc || 'Natural imagery and rhythm'}
+- Perspective: ${req.perspective} | Speech tone: ${req.speechTone}
 - Mood / tone note: ${req.moodNote || 'Match the topic and genre organically'}
 - Extra keywords to weave in: ${req.extraKeywords || 'None'}
-- IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s).
-Include expressive musical meta-tags in square brackets (e.g. [Intro - ...], [Verse 1], [Chorus - ...], [Instrumental Interlude - ...], [Final Chorus - ...], [Outro]).`;
+- Exact section structure (follow strictly including Intro lyrics toggle, exact line counts, and bar counts):
+${customSectionSpec}
+- IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s). Do NOT write lyric lines for any section marked "Instrumental ONLY".`;
 
   const payload = await callGemini(apiKey, modelId, prompt);
   return buildResult(
     'lyrics',
     platform,
-    payload,
+    { ...payload, stylePrompt: '', excludePrompt: '' },
     {
-      bpm: genreTag.defaultBpm ?? 90,
-      key: genreTag.defaultKey ?? 'C Major',
-      genreLabels: [genreTag.label],
-      moodLabels: req.moodNote ? [req.moodNote] : ['AI 맞춤 분위기'],
-      vocalLabel: '장르 맞춤 보컬',
+      bpm: genreTag?.defaultBpm ?? 90,
+      key: genreTag?.defaultKey ?? 'C Major',
+      genreLabels: ['1단계 가사 생성'],
+      moodLabels: req.moodNote ? [req.moodNote] : ['가사 중심'],
+      vocalLabel: '가사 전용',
     },
     modelLabel,
   );
@@ -229,7 +246,7 @@ export async function generatePatchWithGemini(
   return buildResult(
     'builder',
     platform,
-    payload,
+    { ...payload, lyrics: '' },
     {
       bpm: patch.bpm,
       key: patch.musicalKey,
@@ -251,10 +268,10 @@ export async function generateLyricStudioWithGemini(
   patch: StudioPatch,
   rawLyrics: string,
   platform: TargetPlatform,
-  autoStructure: boolean,
+  includeMetaTags: boolean,
   customDirective: string,
 ): Promise<PromptResult> {
-  const prompt = `Task: Fuse the user's selected musical arrangement with their custom lyrics to generate the ultimate ${platform.toUpperCase()} Style Prompt and performance-tagged lyrics.
+  const prompt = `Task: Fuse the user's selected musical arrangement with their custom lyrics to generate the ultimate ${platform.toUpperCase()} Style Prompt and final lyrics output.
 Selected Studio Patch:
 - Genres: ${getTagLabels(patch.genres).join(', ') || 'Match lyrics'}
 - Instruments: ${getTagLabels(patch.instruments).join(', ') || 'Match genre'}
@@ -263,7 +280,11 @@ Selected Studio Patch:
 - Production texture: ${getTagLabels(patch.textures).join(', ') || 'Studio master'}
 - Tempo: ${patch.bpm} BPM | Key: ${patch.musicalKey} | Energy: ${patch.energy}
 - Extra directive: ${customDirective || 'None'}
-- Auto-insert section & vocal performance meta-tags: ${autoStructure ? 'YES (keep every word of the user lyrics intact, only add fitting [Intro], [Verse], [Chorus], [Instrumental Interlude], vocal/instrument cue brackets)' : 'MINIMAL (keep user lyrics untouched, only add [Intro] and [Outro] if missing)'}
+- Meta-tags in lyrics: ${
+    includeMetaTags
+      ? 'INCLUDE META-TAGS (keep every word of the user lyrics intact and add fitting [Intro], [Verse], [Chorus], [Instrumental Interlude], [Bridge], [Outro] vocal/instrument cue brackets)'
+      : 'NO META-TAGS (strip all square-bracket [Intro]/[Verse]/[Chorus]/[Outro] tags and output ONLY clean pure lyrics separated by blank lines)'
+  }
 
 User's Custom Lyrics:
 """
@@ -271,6 +292,14 @@ ${rawLyrics}
 """`;
 
   const payload = await callGemini(apiKey, modelId, prompt);
+  if (!includeMetaTags && payload.lyrics) {
+    payload.lyrics = payload.lyrics
+      .split('\n')
+      .filter((line) => !/^\s*\[.*\]\s*$/.test(line))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
   return buildResult(
     'lyric-studio',
     platform,

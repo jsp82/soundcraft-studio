@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -9,24 +12,49 @@ import {
   FileText,
   Layers,
   ListMusic,
+  Minus,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  Sliders,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
-import { GENRE_TAGS, LYRIC_STYLE_OPTIONS } from '../data/musicCatalog';
-import { LyricLanguage, LyricRequest, SongStructurePreset } from '../types/music';
+import {
+  LYRIC_STYLE_OPTIONS,
+  LYRIC_TECHNIQUE_OPTIONS,
+  STRUCTURE_PRESET_METAS,
+} from '../data/musicCatalog';
+import {
+  CustomSongSection,
+  LyricLanguage,
+  LyricPerspective,
+  LyricRequest,
+  LyricSpeechTone,
+  SectionKind,
+  SongStructurePreset,
+} from '../types/music';
 
 interface LyricGeneratorPanelProps {
   onGenerate: (req: LyricRequest, variationSeed: number) => void;
   onSendToWebAi: (req: LyricRequest) => void;
+  onGoToThemeBuilder: () => void;
+  currentBpm: number;
   isLoading: boolean;
 }
 
-const TOPIC_EXAMPLES = [
+const SHORT_TOPIC_EXAMPLES = [
   '비 오는 날의 퇴근길',
   '힘들어 하는 친구에게 건네는 위로',
   '새벽 2시 한강을 걷는 기분',
   '포기하지 않고 다시 시작하는 내일',
   '오래된 사진첩 속 첫사랑의 기억',
+];
+
+const LONG_TOPIC_EXAMPLES = [
+  '오랫동안 마음을 주었던 사람과 헤어진 뒤 비 오는 밤 버스를 타고 집으로 돌아가는 길. 창밖으로 번지는 가로등 불빛을 보며 후회와 고마움이 동시에 밀려오지만, 내일부터는 조금 더 단단하게 살아가겠다고 다짐하는 이야기.',
+  '하루 종일 회사에서 지쳐 말 한마디 꺼낼 힘도 없는 친구와 새벽 편의점 앞 테이블에 마주 앉아 따뜻한 캔커피를 건네며, 잘 해내지 못해도 괜찮으니 오늘 밤만큼은 쉬어가자는 진심 어린 위로를 전하는 노래.',
+  '아무도 내 꿈을 믿어주지 않던 지하 연습실에서 밤을 새우며 비트 위에 라임을 적던 시절부터, 마침내 무대 조명 아래 서서 나를 증명해 내는 순간까지의 거침없는 성장 스토리.',
 ];
 
 const LANGUAGE_OPTIONS: Array<{ value: LyricLanguage; label: string }> = [
@@ -35,161 +63,283 @@ const LANGUAGE_OPTIONS: Array<{ value: LyricLanguage; label: string }> = [
   { value: 'en', label: '영어' },
 ];
 
-interface StructureSectionSpec {
-  name: string;
-  tagPreview: string;
-  lines: string;
-  role: string;
-  energy: 1 | 2 | 3 | 4 | 5;
-  accent?: boolean;
-}
+const PERSPECTIVE_OPTIONS: Array<{ value: LyricPerspective; label: string }> = [
+  { value: 'first-to-you', label: '나 → 너 (1인칭)' },
+  { value: 'first-solo', label: '나 혼자 독백' },
+  { value: 'we-together', label: '우리 함께' },
+  { value: 'third-person', label: '3인칭 관찰자' },
+];
 
-interface StructureSpec {
-  value: SongStructurePreset;
+const SPEECH_TONE_OPTIONS: Array<{ value: LyricSpeechTone; label: string }> = [
+  { value: 'casual', label: '반말 (친밀·솔직)' },
+  { value: 'polite', label: '존댓말 (정중·다정)' },
+  { value: 'mixed', label: '자연스럽게 혼합' },
+];
+
+const ADDABLE_SECTION_TEMPLATES: Array<{
+  kind: SectionKind;
   label: string;
-  duration: string;
-  summary: string;
-  bestFor: string;
-  sections: StructureSectionSpec[];
-}
-
-const STRUCTURE_SPECS: StructureSpec[] = [
+  create: () => Omit<CustomSongSection, 'uid'>;
+}> = [
   {
-    value: 'standard',
-    label: '스탠다드 풀곡',
-    duration: '약 3분 20초 ~ 3분 50초',
-    summary:
-      '대중음악 표준 풀곡 전개이며, 마지막 코러스는 1차 코러스와 다른 변주 가사로 작성되고 직후에 간주가 이어집니다.',
-    bestFor: '팝 · K-POP · 로파이 · 인디 록 · R&B',
-    sections: [
-      { name: 'Intro', tagPreview: '[Intro]', lines: '연주 도입', role: '장르 대표 악기와 분위기로 곡의 문을 엽니다.', energy: 1 },
-      { name: 'Verse 1', tagPreview: '[Verse 1]', lines: '4줄', role: '주제와 장면을 담백하게 소개하며 이야기를 시작합니다.', energy: 2 },
-      { name: 'Pre-Chorus', tagPreview: '[Pre-Chorus]', lines: '3줄', role: '후렴 직전 멜로디와 긴장감을 부드럽게 끌어올립니다.', energy: 3 },
-      { name: 'Chorus 1', tagPreview: '[Chorus]', lines: '4줄', role: '곡의 핵심 메시지와 가장 기억에 남는 메인 훅이 터집니다.', energy: 4, accent: true },
-      { name: 'Verse 2', tagPreview: '[Verse 2]', lines: '4줄', role: '시간의 변화나 심화된 감정으로 서사를 확장합니다.', energy: 2 },
-      { name: 'Bridge', tagPreview: '[Bridge]', lines: '4줄', role: '화성과 리듬에 변주를 주어 단조로움을 깨뜨립니다.', energy: 3 },
-      { name: 'Final Chorus', tagPreview: '[Final Chorus - Evolved Variation]', lines: '4줄 · 가사 변주', role: '1차 코러스와 다른 새로운 변주 가사로 감정을 확장해 마무리 정점을 찍습니다.', energy: 5, accent: true },
-      { name: 'Interlude', tagPreview: '[Instrumental Interlude]', lines: '간주 연주', role: '2번째 코러스 직후 보컬 없이 장르 대표 악기 솔로로 여운을 확장합니다.', energy: 3 },
-      { name: 'Outro', tagPreview: '[Outro]', lines: '3줄', role: '잔잔한 여운과 페이드아웃으로 마무리합니다.', energy: 1 },
-    ],
+    kind: 'intro',
+    label: 'Intro',
+    create: () => ({
+      kind: 'intro',
+      name: 'Intro',
+      tag: '[Intro]',
+      includeLyrics: false,
+      lineCount: 2,
+      barCount: 4,
+      role: '도입부 분위기·악기 제시 (가사 포함 선택 가능)',
+      energy: 1,
+    }),
   },
   {
-    value: 'ballad-arc',
-    label: '기승전결 발라드',
-    duration: '약 3분 45초 ~ 4분 20초',
-    summary:
-      '절제된 1절에서 시작해 1차와 다른 새로운 클라이맥스 변주 코러스로 폭발한 뒤, 깊은 간주로 여운을 남기는 서사형입니다.',
-    bestFor: '감성 발라드 · 어쿠스틱 포크 · 시네마틱 OST',
-    sections: [
-      { name: 'Intro', tagPreview: '[Intro]', lines: '연주 도입', role: '피아노·스트링 등 여백 있는 사운드로 정서를 깔아줍니다.', energy: 1 },
-      { name: 'Verse 1', tagPreview: '[Verse 1 - Soft & Intimate]', lines: '4줄', role: '속삭이듯 친밀하고 담담한 톤으로 이야기를 꺼냅니다.', energy: 1 },
-      { name: 'Pre-Chorus', tagPreview: '[Pre-Chorus - Gentle Build]', lines: '3줄', role: '악기가 하나씩 더해지며 감정선이 천천히 차오릅니다.', energy: 2 },
-      { name: 'Chorus 1', tagPreview: '[Chorus]', lines: '4줄', role: '따뜻하고 깊은 첫 번째 감정 개방 구간입니다.', energy: 3, accent: true },
-      { name: 'Verse 2', tagPreview: '[Verse 2 - Deeper Emotion]', lines: '4줄', role: '1절보다 짙어진 호소력과 리듬감으로 몰입을 높입니다.', energy: 2 },
-      { name: 'Bridge', tagPreview: '[Bridge]', lines: '4줄', role: '잠시 숨을 고른 뒤 최고조로 도약하는 전환점입니다.', energy: 3 },
-      { name: 'Final Chorus', tagPreview: '[Final Chorus - Evolved Emotional Climax]', lines: '4줄 · 가사 변주', role: '1차 코러스와 다른 가사로 감정과 고음이 정점에 달하는 클라이맥스입니다.', energy: 5, accent: true },
-      { name: 'Interlude', tagPreview: '[Instrumental Interlude]', lines: '간주 연주', role: '클라이맥스 직후 피아노·첼로 등 서정적 악기 솔로로 감정을 정리합니다.', energy: 3 },
-      { name: 'Outro', tagPreview: '[Outro]', lines: '3줄', role: '악기가 걷히며 마지막 한 줄의 여운을 남깁니다.', energy: 1 },
-    ],
+    kind: 'verse',
+    label: 'Verse',
+    create: () => ({
+      kind: 'verse',
+      name: 'Verse',
+      tag: '[Verse]',
+      includeLyrics: true,
+      lineCount: 4,
+      barCount: 8,
+      role: '이야기와 장면을 전개하는 벌스 구간',
+      energy: 2,
+    }),
   },
   {
-    value: 'rap-focused',
-    label: '벌스 중심 (힙합)',
-    duration: '약 3분 30초 ~ 4분 10초',
-    summary:
-      '2번째 코러스 뒤 [간주 → 브릿지 → 변주된 마지막 코러스 → 아웃트로]로 이어지는 드라마틱한 풀 힙합 구조입니다.',
-    bestFor: '힙합 · 재즈 힙합 · 붐뱁 · 플러그앤비 · 멜로딕 트랩',
-    sections: [
-      { name: 'Intro', tagPreview: '[Intro]', lines: '비트 도입', role: '808·붐뱁 드럼과 애드리브로 그루브를 점화합니다.', energy: 2 },
-      { name: 'Verse 1', tagPreview: '[Verse 1 - Rhythmic Flow]', lines: '6줄', role: '긴 호흡과 촘촘한 라임으로 주제와 태도를 강하게 각인합니다.', energy: 3 },
-      { name: 'Chorus 1', tagPreview: '[Chorus]', lines: '4줄', role: '단번에 귀에 꽂히는 첫 번째 시그니처 훅입니다.', energy: 4, accent: true },
-      { name: 'Verse 2', tagPreview: '[Verse 2 - Double Time]', lines: '4줄', role: '플로우 변주와 자신감 있는 딜리버리로 에너지를 끌어올립니다.', energy: 4 },
-      { name: 'Chorus 2', tagPreview: '[Chorus 2 - Heavy Groove Hook]', lines: '4줄', role: '메인 훅을 한 번 더 각인시키며 전반부 에너지를 완성합니다.', energy: 4, accent: true },
-      { name: 'Interlude', tagPreview: '[Instrumental Interlude]', lines: '간주 브레이크', role: '2번째 코러스 직후 보컬을 비우고 비트·악기 솔로로 분위기를 환기합니다.', energy: 3 },
-      { name: 'Bridge', tagPreview: '[Bridge]', lines: '4줄', role: '간주 뒤 리듬을 잠시 낮추며 마지막 폭발을 준비하는 전환 구간입니다.', energy: 3 },
-      { name: 'Final Chorus', tagPreview: '[Final Chorus - Evolved Anthemic Variation]', lines: '4줄 · 가사 변주', role: '1·2차 코러스와 다른 새로운 변주 가사로 마지막 정점을 터뜨립니다.', energy: 5, accent: true },
-      { name: 'Outro', tagPreview: '[Outro]', lines: '3줄', role: '비트가 흘러가며 에코·페이드로 여운 있게 마무리합니다.', energy: 2 },
-    ],
+    kind: 'pre-chorus',
+    label: 'Pre-Chorus',
+    create: () => ({
+      kind: 'pre-chorus',
+      name: 'Pre-Chorus',
+      tag: '[Pre-Chorus]',
+      includeLyrics: true,
+      lineCount: 3,
+      barCount: 4,
+      role: '코러스 직전 감정을 끌어올리는 구간',
+      energy: 3,
+    }),
   },
   {
-    value: 'rap-hook',
-    label: '랩 중심 (훅 전용)',
-    duration: '약 2분 50초 ~ 3분 30초',
-    summary:
-      '브릿지·프리코러스 없이 타이트한 랩 벌스와 중독성 있는 훅으로만 몰아치는 트렌디한 랩 전용 구성입니다.',
-    bestFor: '트랩 · 레이지 · 저지 클럽 · 퐁크 · 드릴 · 붐뱁',
-    sections: [
-      { name: 'Intro', tagPreview: '[Intro]', lines: '비트 드롭', role: '시그니처 베이스와 비트 시그널로 시작과 동시에 몰입시킵니다.', energy: 2 },
-      { name: 'Hook 1', tagPreview: '[Hook 1 - Signature Catchy Hook]', lines: '4줄', role: '초반부터 중독적인 시그니처 훅을 먼저 던져 귀를 사로잡습니다.', energy: 4, accent: true },
-      { name: 'Verse 1', tagPreview: '[Verse 1 - Tight Rhythmic Rap]', lines: '6줄', role: '펀치라인과 타이트한 박자로 랩 중심 서사를 전개합니다.', energy: 3 },
-      { name: 'Hook 2', tagPreview: '[Hook 2 - Punchy Hook Reprise]', lines: '4줄', role: '강력한 드럼 위에서 훅의 중독성을 다시 한번 각인합니다.', energy: 4, accent: true },
-      { name: 'Interlude', tagPreview: '[Instrumental Interlude]', lines: '간주 브레이크', role: '2번째 훅 직후 비트 브레이크와 신스·악기 컷으로 호흡을 전환합니다.', energy: 3 },
-      { name: 'Verse 2', tagPreview: '[Verse 2 - Flow Switch & Punchlines]', lines: '4줄', role: '플로우를 바꿔 더욱 거침없고 날카로운 랩 벌스를 쏟아냅니다.', energy: 4 },
-      { name: 'Final Hook', tagPreview: '[Final Hook - Evolved Variation Hook]', lines: '4줄 · 가사 변주', role: '1·2차 훅과 다른 새로운 변주 가사로 강렬한 피날레를 장식합니다.', energy: 5, accent: true },
-      { name: 'Outro', tagPreview: '[Outro]', lines: '2줄', role: '비트 여운과 짧은 애드리브로 깔끔하게 끝냅니다.', energy: 2 },
-    ],
+    kind: 'chorus',
+    label: 'Chorus',
+    create: () => ({
+      kind: 'chorus',
+      name: 'Chorus',
+      tag: '[Chorus]',
+      includeLyrics: true,
+      lineCount: 4,
+      barCount: 8,
+      role: '핵심 메시지와 메인 훅이 터지는 후렴',
+      energy: 4,
+      accent: true,
+    }),
+  },
+  {
+    kind: 'hook',
+    label: 'Hook',
+    create: () => ({
+      kind: 'hook',
+      name: 'Hook',
+      tag: '[Hook]',
+      includeLyrics: true,
+      lineCount: 4,
+      barCount: 8,
+      role: '중독적인 랩·리듬 훅 구간',
+      energy: 4,
+      accent: true,
+    }),
+  },
+  {
+    kind: 'interlude',
+    label: '간주',
+    create: () => ({
+      kind: 'interlude',
+      name: 'Interlude',
+      tag: '[Instrumental Interlude]',
+      includeLyrics: false,
+      lineCount: 0,
+      barCount: 8,
+      role: '보컬 없이 악기 솔로·비트 브레이크로 여운 확장',
+      energy: 3,
+    }),
+  },
+  {
+    kind: 'bridge',
+    label: 'Bridge',
+    create: () => ({
+      kind: 'bridge',
+      name: 'Bridge',
+      tag: '[Bridge]',
+      includeLyrics: true,
+      lineCount: 4,
+      barCount: 8,
+      role: '리듬·화성 전환으로 몰입감을 높이는 구간',
+      energy: 3,
+    }),
+  },
+  {
+    kind: 'final-chorus',
+    label: 'Final Chorus',
+    create: () => ({
+      kind: 'final-chorus',
+      name: 'Final Chorus',
+      tag: '[Final Chorus - Evolved Variation]',
+      includeLyrics: true,
+      lineCount: 4,
+      barCount: 8,
+      role: '앞선 코러스와 다른 변주 가사로 클라이맥스 완성',
+      energy: 5,
+      accent: true,
+    }),
+  },
+  {
+    kind: 'outro',
+    label: 'Outro',
+    create: () => ({
+      kind: 'outro',
+      name: 'Outro',
+      tag: '[Outro]',
+      includeLyrics: true,
+      lineCount: 3,
+      barCount: 4,
+      role: '여운을 남기며 마무리하는 엔딩 구간',
+      energy: 1,
+    }),
   },
 ];
 
-function getEnergyLabel(level: 1 | 2 | 3 | 4 | 5): string {
-  if (level === 1) return '여백/잔잔';
-  if (level === 2) return '도입/안정';
-  if (level === 3) return '고조/전환';
-  if (level === 4) return '메인 훅';
-  return '클라이맥스';
+function estimateDurationText(totalBars: number, bpm = 92): string {
+  const seconds = Math.round((totalBars * 4 * 60) / Math.max(60, bpm));
+  const min = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  return `약 ${min}분 ${sec < 10 ? `0${sec}` : sec}초`;
 }
 
 export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   onGenerate,
   onSendToWebAi,
+  onGoToThemeBuilder,
+  currentBpm,
   isLoading,
 }) => {
+  const [topicMode, setTopicMode] = useState<'short' | 'long'>('short');
   const [topic, setTopic] = useState('비 오는 날의 퇴근길');
-  const [genreId, setGenreId] = useState('lofi');
   const [language, setLanguage] = useState<LyricLanguage>('ko');
   const [structure, setStructure] = useState<SongStructurePreset>('standard');
+  const [sections, setSections] = useState<CustomSongSection[]>(() =>
+    STRUCTURE_PRESET_METAS[0].createSections(),
+  );
   const [writingStyles, setWritingStyles] = useState<string[]>(['poetic']);
+  const [lyricTechniques, setLyricTechniques] = useState<string[]>(['sensory-detail']);
+  const [perspective, setPerspective] = useState<LyricPerspective>('first-to-you');
+  const [speechTone, setSpeechTone] = useState<LyricSpeechTone>('casual');
   const [moodNote, setMoodNote] = useState('담담하고 따뜻한');
   const [extraKeywords, setExtraKeywords] = useState('가로등, 우산, 커피');
-  const [genreGroup, setGenreGroup] = useState('전체');
-  const [showStructureDetail, setShowStructureDetail] = useState(true);
+  const [showStructureEditor, setShowStructureEditor] = useState(true);
   const [seed, setSeed] = useState(0);
 
-  const selectedStructureSpec = useMemo(
-    () => STRUCTURE_SPECS.find((s) => s.value === structure) ?? STRUCTURE_SPECS[0],
+  const selectedPresetMeta = useMemo(
+    () => STRUCTURE_PRESET_METAS.find((m) => m.value === structure) ?? STRUCTURE_PRESET_METAS[0],
     [structure],
   );
 
-  const genreGroups = useMemo(() => {
-    const groups = Array.from(
-      new Set(GENRE_TAGS.map((g) => g.group).filter((v): v is string => Boolean(v))),
-    );
-    return ['전체', ...groups];
-  }, []);
-
-  const visibleGenres = useMemo(
-    () =>
-      genreGroup === '전체'
-        ? GENRE_TAGS
-        : GENRE_TAGS.filter((g) => g.group === genreGroup),
-    [genreGroup],
+  const totalBars = useMemo(
+    () => sections.reduce((sum, s) => sum + s.barCount, 0),
+    [sections],
   );
 
-  const toggleWritingStyle = (id: string) => {
-    setWritingStyles((prev) => {
-      if (prev.includes(id)) {
-        return prev.filter((item) => item !== id);
+  const totalLyricLines = useMemo(
+    () => sections.reduce((sum, s) => sum + (s.includeLyrics ? s.lineCount : 0), 0),
+    [sections],
+  );
+
+  const introSection = useMemo(
+    () => sections.find((s) => s.kind === 'intro'),
+    [sections],
+  );
+
+  const handleSelectStructurePreset = (preset: SongStructurePreset) => {
+    setStructure(preset);
+    const meta = STRUCTURE_PRESET_METAS.find((m) => m.value === preset);
+    if (meta) {
+      setSections(meta.createSections());
+    }
+  };
+
+  const handleResetSections = () => {
+    setSections(selectedPresetMeta.createSections());
+  };
+
+  const updateSection = (uid: string, patch: Partial<CustomSongSection>) => {
+    setSections((prev) =>
+      prev.map((sec) => (sec.uid === uid ? { ...sec, ...patch } : sec)),
+    );
+  };
+
+  const moveSection = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= sections.length) return;
+    setSections((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const removeSection = (uid: string) => {
+    setSections((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.uid !== uid)));
+  };
+
+  const addSection = (kind: SectionKind) => {
+    const tpl = ADDABLE_SECTION_TEMPLATES.find((t) => t.kind === kind);
+    if (!tpl) return;
+    const newSec: CustomSongSection = {
+      ...tpl.create(),
+      uid: `sec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    };
+    setSections((prev) => {
+      // Insert before Outro if adding non-outro section so flow stays natural
+      if (kind !== 'outro' && kind !== 'intro') {
+        const outroIdx = prev.findIndex((s) => s.kind === 'outro');
+        if (outroIdx !== -1) {
+          const copy = [...prev];
+          copy.splice(outroIdx, 0, newSec);
+          return copy;
+        }
       }
-      return prev.length >= 3 ? [...prev.slice(1), id] : [...prev, id];
+      if (kind === 'intro') {
+        return [newSec, ...prev];
+      }
+      return [...prev, newSec];
+    });
+  };
+
+  const toggleMulti = (
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    id: string,
+    max: number,
+  ) => {
+    setter((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      return prev.length >= max ? [...prev.slice(1), id] : [...prev, id];
     });
   };
 
   const buildRequest = (): LyricRequest => ({
     topic,
-    genreId,
+    topicMode,
     language,
     structure,
+    sections,
     writingStyles,
+    lyricTechniques,
+    perspective,
+    speechTone,
     moodNote,
     extraKeywords,
   });
@@ -209,129 +359,180 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
     <form className="console-deck" onSubmit={handleSubmit}>
       <div className="deck-header">
         <div>
-          <h2 className="deck-title">장르별 가사 생성기</h2>
+          <h2 className="deck-title">1. 가사 생성</h2>
           <p className="deck-desc">
-            주제, 장르, 가사 생성 방식과 곡 구성을 선택하면 Suno·Udio 메타태그가 포함된 완성 가사를 작성합니다.
+            주제·작사 기법·곡 구성을 정해 가사를 먼저 완성하세요. 장르와 악기는 다음 단계인 [2. 테마 빌더]에서 선택합니다.
           </p>
         </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onGoToThemeBuilder}
+        >
+          2. 테마 빌더로
+          <ArrowRight size={14} />
+        </button>
       </div>
 
+      {/* 1. Topic Input: Short or Long */}
       <div className="field-group">
         <div className="field-label-row">
           <label htmlFor="lyric-topic" className="field-label">
             <FileText size={15} />
             가사 주제
           </label>
-          <span className="field-hint">상황, 감정, 이야기를 자유롭게 적어주세요</span>
-        </div>
-        <input
-          id="lyric-topic"
-          type="text"
-          className="studio-input"
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-          placeholder="예: 지친 하루 끝에 창밖을 바라보는 순간"
-          required
-        />
-        <div className="chip-grid" aria-label="추천 주제 예시">
-          {TOPIC_EXAMPLES.map((example) => (
+          <div className="mini-mode-switch" role="group" aria-label="주제 입력 길이 모드">
             <button
-              key={example}
               type="button"
-              className="example-chip"
-              onClick={() => setTopic(example)}
+              className={`mini-mode-btn ${topicMode === 'short' ? 'active' : ''}`}
+              onClick={() => setTopicMode('short')}
             >
-              {example}
+              짧게 (한 줄)
             </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="field-group">
-        <div className="field-label-row">
-          <span className="field-label">가사 장르 선택 ({GENRE_TAGS.length}종)</span>
-          <span className="field-hint">장르에 맞춰 어휘, 호흡, 리듬 구조가 달라집니다</span>
-        </div>
-        <div className="subgroup-tabs" role="tablist" aria-label="가사 장르 분류">
-          {genreGroups.map((g) => (
             <button
-              key={g}
               type="button"
-              role="tab"
-              aria-selected={genreGroup === g}
-              className={`subgroup-tab ${genreGroup === g ? 'active' : ''}`}
-              onClick={() => setGenreGroup(g)}
+              className={`mini-mode-btn ${topicMode === 'long' ? 'active' : ''}`}
+              onClick={() => setTopicMode('long')}
             >
-              {g}
+              길게 (사연·스토리)
             </button>
-          ))}
+          </div>
         </div>
-        <div className="genre-matrix" role="radiogroup" aria-label="장르 선택">
-          {visibleGenres.map((genre) => {
-            const active = genreId === genre.id;
-            return (
-              <button
-                key={genre.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                className={`genre-key ${active ? 'active' : ''}`}
-                onClick={() => setGenreId(genre.id)}
-              >
-                <span className="genre-key-title">
-                  {genre.isTrend && <span className="trend-dot-inline" aria-hidden="true" />}
-                  {genre.label}
-                </span>
-                {genre.hint && <span className="genre-key-sub">{genre.hint}</span>}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Lyric Writing Style Selector */}
-      <div className="field-group">
-        <div className="field-label-row">
-          <span className="field-label">
-            <Feather size={15} />
-            가사 생성 방식 (최대 3개 조합)
-          </span>
-          <span className="field-hint">
-            {writingStyles.length > 0
-              ? `${writingStyles.length}개 선택됨`
-              : '미선택 시 장르 기본 문체 적용'}
-          </span>
-        </div>
-        <div className="chip-grid" role="group" aria-label="가사 생성 방식 선택">
-          {LYRIC_STYLE_OPTIONS.map((opt) => {
-            const selected = writingStyles.includes(opt.id);
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                title={opt.hint}
-                aria-pressed={selected}
-                className={`patch-chip ${selected ? 'selected-accent' : ''}`}
-                onClick={() => toggleWritingStyle(opt.id)}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-        {writingStyles.length > 0 && (
-          <div className="field-hint">
-            {writingStyles
-              .map((id) => {
-                const found = LYRIC_STYLE_OPTIONS.find((s) => s.id === id);
-                return found ? `${found.label}: ${found.hint}` : '';
-              })
-              .filter(Boolean)
-              .join(' · ')}
+        {topicMode === 'short' ? (
+          <input
+            id="lyric-topic"
+            type="text"
+            className="studio-input"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="예: 비 오는 날의 퇴근길, 지친 하루 끝 위로"
+            required
+          />
+        ) : (
+          <div className="field-group" style={{ gap: 4 }}>
+            <textarea
+              id="lyric-topic"
+              className="studio-textarea topic-long-input"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              placeholder="곡에 담고 싶은 구체적인 사연, 배경, 감정 변화, 꼭 들어가야 할 장면을 길게 자유롭게 적어주세요."
+              required
+            />
+            <span className="field-hint" style={{ textAlign: 'right' }}>
+              {topic.length}자 입력됨 · 긴 사연은 AI 모델(Gemini Helium/Neon)에서 특히 풍부하게 반영됩니다
+            </span>
           </div>
         )}
+
+        <div className="chip-grid" aria-label="추천 주제 예시">
+          {(topicMode === 'short' ? SHORT_TOPIC_EXAMPLES : LONG_TOPIC_EXAMPLES).map(
+            (example, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="example-chip"
+                onClick={() => setTopic(example)}
+              >
+                {topicMode === 'short' ? example : `긴 사연 예시 ${idx + 1}: ${example.slice(0, 26)}…`}
+              </button>
+            ),
+          )}
+        </div>
       </div>
 
+      {/* 2. Detailed Lyric Writing Style & Techniques */}
+      <div className="writing-style-deck">
+        <div className="field-group">
+          <div className="field-label-row">
+            <span className="field-label">
+              <Feather size={15} />
+              표현 문체 ({LYRIC_STYLE_OPTIONS.length}종 · 최대 3개 조합)
+            </span>
+            <span className="field-hint">{writingStyles.length}개 선택됨</span>
+          </div>
+          <div className="chip-grid" role="group" aria-label="표현 문체 선택">
+            {LYRIC_STYLE_OPTIONS.map((opt) => {
+              const selected = writingStyles.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.hint}
+                  aria-pressed={selected}
+                  className={`patch-chip ${selected ? 'selected-accent' : ''}`}
+                  onClick={() => toggleMulti(setWritingStyles, opt.id, 3)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="field-group">
+          <div className="field-label-row">
+            <span className="field-label">
+              <Sliders size={15} />
+              세부 작사 기법 ({LYRIC_TECHNIQUE_OPTIONS.length}종 · 최대 3개 조합)
+            </span>
+            <span className="field-hint">{lyricTechniques.length}개 선택됨</span>
+          </div>
+          <div className="chip-grid" role="group" aria-label="세부 작사 기법 선택">
+            {LYRIC_TECHNIQUE_OPTIONS.map((opt) => {
+              const selected = lyricTechniques.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.hint}
+                  aria-pressed={selected}
+                  className={`patch-chip ${selected ? 'selected' : ''}`}
+                  onClick={() => toggleMulti(setLyricTechniques, opt.id, 3)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="field-row">
+          <div className="field-group">
+            <span className="field-label">화자 시점</span>
+            <div className="segment-group">
+              {PERSPECTIVE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`segment-btn ${perspective === opt.value ? 'active' : ''}`}
+                  onClick={() => setPerspective(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field-group">
+            <span className="field-label">말투 / 어미</span>
+            <div className="segment-group">
+              {SPEECH_TONE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`segment-btn ${speechTone === opt.value ? 'active' : ''}`}
+                  onClick={() => setSpeechTone(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Language & Structure Preset Selector */}
       <div className="field-row">
         <div className="field-group">
           <span className="field-label">가사 언어</span>
@@ -350,14 +551,14 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
         </div>
 
         <div className="field-group">
-          <span className="field-label">곡 구성</span>
+          <span className="field-label">곡 구성 프리셋</span>
           <div className="segment-group">
-            {STRUCTURE_SPECS.map((opt) => (
+            {STRUCTURE_PRESET_METAS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
                 className={`segment-btn ${structure === opt.value ? 'active' : ''}`}
-                onClick={() => setStructure(opt.value)}
+                onClick={() => handleSelectStructurePreset(opt.value)}
               >
                 {opt.label}
               </button>
@@ -366,47 +567,140 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
         </div>
       </div>
 
-      {/* Detailed Song Structure Blueprint */}
-      <div className="structure-blueprint" aria-label="선택된 곡 구성 세부 안내">
+      {/* 3 & 4. Editable Detailed Song Structure Blueprint */}
+      <div className="structure-blueprint" aria-label="커스텀 곡 세부 구성 편집기">
         <div className="structure-blueprint-head">
           <div className="structure-meta-title">
             <span className="field-label">
               <ListMusic size={15} />
-              {selectedStructureSpec.label} 세부 구성
+              곡 세부 구성 편집 ({selectedPresetMeta.label})
             </span>
             <span className="structure-meta-pills">
               <span className="structure-pill">
                 <Layers size={12} />
-                {selectedStructureSpec.sections.length}개 섹션
+                {sections.length}섹션 · 총 {totalBars}마디 · {totalLyricLines}줄
               </span>
               <span className="structure-pill">
                 <Clock size={12} />
-                {selectedStructureSpec.duration}
+                {estimateDurationText(totalBars, currentBpm)}
               </span>
             </span>
           </div>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => setShowStructureDetail((v) => !v)}
-          >
-            {showStructureDetail ? '세부 설명 접기' : '세부 설명 펼치기'}
-            {showStructureDetail ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button type="button" className="btn-ghost" onClick={handleResetSections}>
+              <RotateCcw size={13} />
+              기본값
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setShowStructureEditor((v) => !v)}
+            >
+              {showStructureEditor ? '세부 편집 접기' : '세부 편집 펼치기'}
+              {showStructureEditor ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          </div>
         </div>
 
         <p className="structure-summary">
-          {selectedStructureSpec.summary}{' '}
-          <span className="structure-bestfor">추천 장르: {selectedStructureSpec.bestFor}</span>
+          {selectedPresetMeta.summary}{' '}
+          <span className="structure-bestfor">추천 장르: {selectedPresetMeta.bestFor}</span>
         </p>
+
+        {/* Quick Intro Lyrics Control Banner */}
+        {introSection && (
+          <div className="intro-quick-bar">
+            <div className="intro-quick-left">
+              <span className="field-label" style={{ fontSize: 13 }}>
+                인트로(Intro) 가사 설정
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={introSection.includeLyrics}
+                className={`toggle-btn compact ${introSection.includeLyrics ? 'on' : ''}`}
+                onClick={() =>
+                  updateSection(introSection.uid, {
+                    includeLyrics: !introSection.includeLyrics,
+                    lineCount: !introSection.includeLyrics
+                      ? Math.max(2, introSection.lineCount)
+                      : introSection.lineCount,
+                  })
+                }
+              >
+                {introSection.includeLyrics ? '인트로 가사 넣기 ON' : '인트로 연주만 (가사 없음)'}
+              </button>
+            </div>
+            <div className="intro-quick-steppers">
+              {introSection.includeLyrics && (
+                <div className="mini-stepper" aria-label="인트로 가사 줄 수">
+                  <span className="stepper-label">가사</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() =>
+                      updateSection(introSection.uid, {
+                        lineCount: Math.max(1, introSection.lineCount - 1),
+                      })
+                    }
+                    aria-label="인트로 줄 수 감소"
+                  >
+                    <Minus size={12} />
+                  </button>
+                  <span className="stepper-val">{introSection.lineCount}줄</span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    onClick={() =>
+                      updateSection(introSection.uid, {
+                        lineCount: Math.min(12, introSection.lineCount + 1),
+                      })
+                    }
+                    aria-label="인트로 줄 수 증가"
+                  >
+                    <Plus size={12} />
+                  </button>
+                </div>
+              )}
+              <div className="mini-stepper" aria-label="인트로 마디 수">
+                <span className="stepper-label">길이</span>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() =>
+                    updateSection(introSection.uid, {
+                      barCount: Math.max(2, introSection.barCount - 2),
+                    })
+                  }
+                  aria-label="인트로 마디 수 감소"
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="stepper-val">{introSection.barCount}마디</span>
+                <button
+                  type="button"
+                  className="stepper-btn"
+                  onClick={() =>
+                    updateSection(introSection.uid, {
+                      barCount: Math.min(16, introSection.barCount + 2),
+                    })
+                  }
+                  aria-label="인트로 마디 수 증가"
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Visual Flow Timeline */}
         <div className="structure-flow" aria-label="곡 진행 순서">
-          {selectedStructureSpec.sections.map((sec, idx) => (
-            <React.Fragment key={`${sec.name}-${idx}`}>
+          {sections.map((sec, idx) => (
+            <React.Fragment key={sec.uid}>
               <div
                 className={`flow-node ${sec.accent ? 'accent' : ''}`}
-                title={`${sec.tagPreview} — ${sec.role}`}
+                title={`${sec.tag} — ${sec.role}`}
               >
                 <div className="flow-energy-bars" aria-hidden="true">
                   {[1, 2, 3, 4, 5].map((lv) => (
@@ -417,37 +711,179 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
                   ))}
                 </div>
                 <span className="flow-node-name">{sec.name}</span>
-                <span className="flow-node-lines">{sec.lines}</span>
+                <span className="flow-node-lines">
+                  {sec.includeLyrics ? `${sec.lineCount}줄` : '연주'} · {sec.barCount}마디
+                </span>
               </div>
-              {idx < selectedStructureSpec.sections.length - 1 && (
+              {idx < sections.length - 1 && (
                 <ChevronRight size={13} className="flow-arrow" aria-hidden="true" />
               )}
             </React.Fragment>
           ))}
         </div>
 
-        {/* Expandable Section-by-Section Spec Table */}
-        {showStructureDetail && (
+        {/* Editable Section-by-Section Rows */}
+        {showStructureEditor && (
           <div className="structure-detail-list">
-            {selectedStructureSpec.sections.map((sec, idx) => (
+            {sections.map((sec, idx) => (
               <div
-                key={`detail-${sec.name}-${idx}`}
-                className={`structure-detail-row ${sec.accent ? 'accent' : ''}`}
+                key={sec.uid}
+                className={`structure-detail-row editable ${sec.accent ? 'accent' : ''}`}
               >
                 <span className="structure-step-index">{idx + 1}</span>
                 <div className="structure-detail-main">
-                  <div className="structure-detail-top">
-                    <span className="structure-section-name">{sec.name}</span>
-                    <code className="structure-tag-code">{sec.tagPreview}</code>
-                    <span className="structure-line-badge">{sec.lines}</span>
-                    <span className="structure-energy-badge">
-                      {getEnergyLabel(sec.energy)}
-                    </span>
+                  <div className="structure-edit-top">
+                    <input
+                      type="text"
+                      className="section-inline-name"
+                      value={sec.name}
+                      onChange={(e) => updateSection(sec.uid, { name: e.target.value })}
+                      aria-label={`${idx + 1}번 섹션 이름`}
+                    />
+                    <input
+                      type="text"
+                      className="section-inline-tag"
+                      value={sec.tag}
+                      onChange={(e) => updateSection(sec.uid, { tag: e.target.value })}
+                      aria-label={`${sec.name} 메타태그`}
+                    />
+
+                    <button
+                      type="button"
+                      className={`lyric-toggle-pill ${sec.includeLyrics ? 'on' : ''}`}
+                      onClick={() =>
+                        updateSection(sec.uid, {
+                          includeLyrics: !sec.includeLyrics,
+                          lineCount: !sec.includeLyrics
+                            ? Math.max(2, sec.lineCount)
+                            : sec.lineCount,
+                        })
+                      }
+                    >
+                      {sec.includeLyrics ? '가사 포함' : '연주 전용'}
+                    </button>
+
+                    {sec.includeLyrics && (
+                      <div className="mini-stepper">
+                        <button
+                          type="button"
+                          className="stepper-btn"
+                          onClick={() =>
+                            updateSection(sec.uid, {
+                              lineCount: Math.max(1, sec.lineCount - 1),
+                            })
+                          }
+                          aria-label={`${sec.name} 줄 수 감소`}
+                        >
+                          <Minus size={11} />
+                        </button>
+                        <span className="stepper-val">{sec.lineCount}줄</span>
+                        <button
+                          type="button"
+                          className="stepper-btn"
+                          onClick={() =>
+                            updateSection(sec.uid, {
+                              lineCount: Math.min(16, sec.lineCount + 1),
+                            })
+                          }
+                          aria-label={`${sec.name} 줄 수 증가`}
+                        >
+                          <Plus size={11} />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="mini-stepper">
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() =>
+                          updateSection(sec.uid, {
+                            barCount: Math.max(2, sec.barCount - 2),
+                          })
+                        }
+                        aria-label={`${sec.name} 마디 수 감소`}
+                      >
+                        <Minus size={11} />
+                      </button>
+                      <span className="stepper-val">{sec.barCount}마디</span>
+                      <button
+                        type="button"
+                        className="stepper-btn"
+                        onClick={() =>
+                          updateSection(sec.uid, {
+                            barCount: Math.min(32, sec.barCount + 2),
+                          })
+                        }
+                        aria-label={`${sec.name} 마디 수 증가`}
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+
+                    <div className="section-row-actions">
+                      <button
+                        type="button"
+                        className="icon-tiny-btn"
+                        disabled={idx === 0}
+                        onClick={() => moveSection(idx, -1)}
+                        aria-label={`${sec.name} 위로 이동`}
+                        title="위로 이동"
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-tiny-btn"
+                        disabled={idx === sections.length - 1}
+                        onClick={() => moveSection(idx, 1)}
+                        aria-label={`${sec.name} 아래로 이동`}
+                        title="아래로 이동"
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-tiny-btn danger"
+                        disabled={sections.length <= 1}
+                        onClick={() => removeSection(sec.uid)}
+                        aria-label={`${sec.name} 삭제`}
+                        title="섹션 삭제"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
                   </div>
-                  <p className="structure-section-role">{sec.role}</p>
+
+                  <input
+                    type="text"
+                    className="section-inline-role"
+                    value={sec.role}
+                    onChange={(e) => updateSection(sec.uid, { role: e.target.value })}
+                    placeholder="이 섹션의 역할이나 보컬·연주 디렉션을 입력하세요"
+                    aria-label={`${sec.name} 역할 메모`}
+                  />
                 </div>
               </div>
             ))}
+
+            {/* Add Section Bar */}
+            <div className="add-section-bar">
+              <span className="field-hint" style={{ fontWeight: 600 }}>
+                섹션 추가:
+              </span>
+              {ADDABLE_SECTION_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.kind}
+                  type="button"
+                  className="add-section-btn"
+                  onClick={() => addSection(tpl.kind)}
+                >
+                  <Plus size={12} />
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -510,7 +946,7 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
           disabled={isLoading || !topic.trim()}
         >
           <Sparkles size={16} />
-          {isLoading ? '가사 생성 중...' : '가사 및 추천 프롬프트 생성'}
+          {isLoading ? '가사 생성 중...' : '가사 생성'}
         </button>
       </div>
     </form>

@@ -1,385 +1,272 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
-  Eraser,
-  ExternalLink,
-  FileAudio,
+  Check,
+  Copy,
+  FileText,
+  Loader2,
   SlidersHorizontal,
   Sparkles,
-  Wand2,
-  X,
 } from 'lucide-react';
+import { getTagLabels } from '../data/musicCatalog';
 import {
-  GENRE_TAGS,
-  INSTRUMENT_TAGS,
-  MOOD_TAGS,
-  VOCAL_TAGS,
-  getTagById,
-} from '../data/musicCatalog';
-import { StudioPatch } from '../types/music';
+  buildStylePromptFromPatch,
+  formatLyricsWithStudioTags,
+  simplifySectionMetaTags,
+} from '../engine/localGenerator';
+import { StudioPatch, TargetPlatform } from '../types/music';
 
 interface LyricStudioPanelProps {
   patch: StudioPatch;
-  onChangePatch: (next: StudioPatch) => void;
   customLyrics: string;
-  onChangeLyrics: (value: string) => void;
-  onGenerate: (autoStructure: boolean, customDirective: string) => void;
-  onSendToWebAi: (autoStructure: boolean, customDirective: string) => void;
+  platform: TargetPlatform;
+  onChangePlatform: (next: TargetPlatform) => void;
+  finalStyleOverride: string;
+  finalExcludeOverride: string;
+  activeModelLabel: string;
+  onRefineWithAi: () => void;
   onGoToBuilder: () => void;
+  onGoToLyrics: () => void;
+  onNotify: (msg: string) => void;
   isLoading: boolean;
 }
 
-const SAMPLE_LYRICS = `오늘도 수고 많았어, 무거운 가방을 내려놔
-아무도 몰랐던 너의 한숨을 나는 다 들었어
-창밖엔 조용히 비가 내리고 가로등은 번져가
-잠시 멈춰 서서 숨을 고르자, 서두르지 않아도 돼
-
-괜찮아, 조금 느리게 가도 괜찮아
-흔들리는 밤이 지나면 따뜻한 빛이 찾아올 테니
-혼자 견디지 마, 이 노래가 너의 곁에 머물게
-지친 하루의 끝에서 너를 꼭 안아줄게`;
-
 export const LyricStudioPanel: React.FC<LyricStudioPanelProps> = ({
   patch,
-  onChangePatch,
   customLyrics,
-  onChangeLyrics,
-  onGenerate,
-  onSendToWebAi,
+  platform,
+  onChangePlatform,
+  finalStyleOverride,
+  finalExcludeOverride,
+  activeModelLabel,
+  onRefineWithAi,
   onGoToBuilder,
+  onGoToLyrics,
+  onNotify,
   isLoading,
 }) => {
-  const [autoStructure, setAutoStructure] = useState(true);
-  const [customDirective, setCustomDirective] = useState('');
-  const [showQuickEdit, setShowQuickEdit] = useState(false);
-  const [quickFilter, setQuickFilter] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const matchQuick = (label: string, en: string) => {
-    const q = quickFilter.trim().toLowerCase();
-    if (!q) return true;
-    return `${label} ${en}`.toLowerCase().includes(q);
-  };
-
-  const removeTag = (
-    field: 'genres' | 'instruments' | 'moods' | 'vocals',
-    id: string,
-  ) => {
-    onChangePatch({
+  const effectivePatch: StudioPatch = useMemo(
+    () => ({
       ...patch,
-      [field]: patch[field].filter((item) => item !== id),
-    });
+      instrumental: customLyrics.trim() ? false : patch.instrumental,
+      vocals:
+        customLyrics.trim() && patch.vocals.length === 0
+          ? ['female-soft']
+          : patch.vocals,
+    }),
+    [patch, customLyrics],
+  );
+
+  const computedPrompts = useMemo(
+    () => buildStylePromptFromPatch(effectivePatch, platform),
+    [effectivePatch, platform],
+  );
+
+  const finalStylePrompt = finalStyleOverride.trim() || computedPrompts.stylePrompt;
+  const finalExcludePrompt = finalExcludeOverride.trim() || computedPrompts.excludePrompt;
+
+  // Clean structure-only meta-tags: [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Interlude], [Outro]
+  const cleanStructuredLyrics = useMemo(() => {
+    if (!customLyrics.trim()) return '';
+    const structured = formatLyricsWithStudioTags(customLyrics, effectivePatch, true);
+    return simplifySectionMetaTags(structured);
+  }, [customLyrics, effectivePatch]);
+
+  const genreLabels = getTagLabels(effectivePatch.genres);
+  const vocalLabels = effectivePatch.instrumental
+    ? ['연주곡']
+    : getTagLabels(effectivePatch.vocals);
+  const maxGuide = platform === 'suno' ? 1000 : 800;
+
+  const handleCopy = async (text: string, key: string, label: string) => {
+    if (!text.trim()) {
+      onNotify(`복사할 ${label} 내용이 없습니다.`);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onNotify(`${label} 복사 완료`);
+      window.setTimeout(() => setCopiedKey(null), 1800);
+    } catch {
+      onNotify('클립보드 복사에 실패했습니다. 텍스트를 직접 선택해 복사해 주세요.');
+    }
   };
 
-  const toggleQuickTag = (
-    field: 'genres' | 'instruments' | 'moods' | 'vocals',
-    id: string,
-    max: number,
-  ) => {
-    const curr = patch[field];
-    const exists = curr.includes(id);
-    const updated = exists
-      ? curr.filter((x) => x !== id)
-      : curr.length >= max
-        ? [...curr.slice(1), id]
-        : [...curr, id];
-    onChangePatch({
-      ...patch,
-      [field]: updated,
-      ...(field === 'vocals' ? { instrumental: false } : {}),
-    });
-  };
-
-  const lineCount = customLyrics
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean).length;
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customLyrics.trim()) return;
-    onGenerate(autoStructure, customDirective);
+  const handleCopyBundle = () => {
+    const bundle = [
+      `[${platform.toUpperCase()} FINAL STYLE PROMPT]`,
+      finalStylePrompt,
+      finalExcludePrompt ? `\n[EXCLUDE STYLES]\n${finalExcludePrompt}` : '',
+      cleanStructuredLyrics ? `\n[LYRICS]\n${cleanStructuredLyrics}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    void handleCopy(bundle, 'all', '최종 프롬프트 & 가사 전체');
   };
 
   return (
-    <form className="console-deck" onSubmit={handleSubmit}>
-      <div className="deck-header">
+    <section className="export-desk" aria-label="3단계 Suno AI 최종 프롬프트 결과">
+      {/* Compact Header Bar */}
+      <div className="export-desk-head">
         <div>
-          <h2 className="deck-title">선택 스타일 + 별도 가사 통합 스튜디오</h2>
-          <p className="deck-desc">
-            3번에서 고른 장르·악기·보컬 설정에 직접 쓴 가사를 결합해, 가사 정서에 딱 맞는 최종 프롬프트와 섹션 태그를 생성합니다.
-          </p>
+          <h2 className="export-desk-title">3. Suno AI 최종 프롬프트 결과</h2>
+          <div className="meta-badges" style={{ marginTop: 6 }}>
+            <span className="meta-chip highlight">{platform.toUpperCase()} READY</span>
+            <span className="meta-chip">{effectivePatch.bpm} BPM</span>
+            <span className="meta-chip">{effectivePatch.musicalKey}</span>
+            {genreLabels.map((g) => (
+              <span key={g} className="meta-chip">
+                {g}
+              </span>
+            ))}
+            {vocalLabels.map((v) => (
+              <span key={v} className="meta-chip">
+                {v}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="export-head-actions">
+          <div className="platform-switch" role="group" aria-label="타겟 플랫폼">
+            <button
+              type="button"
+              className={`platform-btn ${platform === 'suno' ? 'active' : ''}`}
+              onClick={() => onChangePlatform('suno')}
+            >
+              SUNO
+            </button>
+            <button
+              type="button"
+              className={`platform-btn ${platform === 'udio' ? 'active' : ''}`}
+              onClick={() => onChangePlatform('udio')}
+            >
+              UDIO
+            </button>
+          </div>
+
+          <button type="button" className="monitor-action-btn compact" onClick={onGoToLyrics}>
+            <FileText size={14} />
+            1. 가사 수정
+          </button>
+          <button type="button" className="monitor-action-btn compact" onClick={onGoToBuilder}>
+            <SlidersHorizontal size={14} />
+            2. 테마 수정
+          </button>
+          <button
+            type="button"
+            className="monitor-action-btn compact"
+            disabled={isLoading}
+            onClick={onRefineWithAi}
+            title={`현재 선택 모델(${activeModelLabel})로 최종 프롬프트 다듬기`}
+          >
+            {isLoading ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+            AI로 최종 다듬기
+          </button>
+          <button
+            type="button"
+            className="monitor-action-btn compact primary"
+            onClick={handleCopyBundle}
+          >
+            {copiedKey === 'all' ? <Check size={14} /> : <Copy size={14} />}
+            전체 복사
+          </button>
         </div>
       </div>
 
-      {/* Synced Patch Summary Box */}
-      <div className="patch-summary-box">
-        <div className="patch-summary-head">
-          <span className="patch-summary-title">
-            <SlidersHorizontal size={15} />
-            연동된 3번 패치 설정 ({patch.bpm} BPM · {patch.musicalKey})
-          </span>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setShowQuickEdit((v) => !v)}
-            >
-              빠른 수정
-              {showQuickEdit ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            </button>
-            <button type="button" className="btn-ghost" onClick={onGoToBuilder}>
-              3번 빌더 열기
-            </button>
-          </div>
-        </div>
-
-        <div className="patch-tag-row">
-          {patch.genres.map((id) => (
-            <span key={`g-${id}`} className="patch-pill genre">
-              {getTagById(id)?.label ?? id}
-              <button
-                type="button"
-                className="patch-pill-remove"
-                aria-label={`${getTagById(id)?.label} 제거`}
-                onClick={() => removeTag('genres', id)}
-              >
-                <X size={12} />
-              </button>
+      {/* Block 1: Final Style Prompt & Exclude Styles */}
+      <div className="export-prompt-grid">
+        <section className="output-block" aria-label="최종 스타일 프롬프트">
+          <div className="output-block-head">
+            <span className="output-block-label">
+              최종 프롬프트 — Style Prompt ({platform.toUpperCase()})
             </span>
-          ))}
-          {patch.instruments.map((id) => (
-            <span key={`i-${id}`} className="patch-pill">
-              {getTagById(id)?.label ?? id}
-              <button
-                type="button"
-                className="patch-pill-remove"
-                aria-label={`${getTagById(id)?.label} 제거`}
-                onClick={() => removeTag('instruments', id)}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                className={`char-meter ${finalStylePrompt.length > 200 && platform === 'suno' ? 'warn' : ''}`}
               >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-          {patch.moods.map((id) => (
-            <span key={`m-${id}`} className="patch-pill">
-              {getTagById(id)?.label ?? id}
-              <button
-                type="button"
-                className="patch-pill-remove"
-                aria-label={`${getTagById(id)?.label} 제거`}
-                onClick={() => removeTag('moods', id)}
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-          {patch.vocals.map((id) => (
-            <span key={`v-${id}`} className="patch-pill vocal">
-              {getTagById(id)?.label ?? id}
-              <button
-                type="button"
-                className="patch-pill-remove"
-                aria-label={`${getTagById(id)?.label} 제거`}
-                onClick={() => removeTag('vocals', id)}
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-          {patch.genres.length === 0 &&
-            patch.instruments.length === 0 &&
-            patch.moods.length === 0 && (
-              <span className="field-hint">
-                선택된 패치가 없습니다. 빠른 수정을 열거나 3번 메뉴에서 스타일을 선택해 주세요.
+                {finalStylePrompt.length} / {maxGuide}자
               </span>
-            )}
-        </div>
-
-        {showQuickEdit && (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-              paddingTop: 10,
-              borderTop: '1px solid var(--border-panel)',
-            }}
-          >
-            <input
-              type="text"
-              className="studio-input"
-              value={quickFilter}
-              onChange={(e) => setQuickFilter(e.target.value)}
-              placeholder="빠른 태그 검색 (예: 개러지, Y2K, 피아노, 슈게이즈, 랩)"
-            />
-
-            <div className="field-group">
-              <span className="field-hint">장르 빠른 토글</span>
-              <div className="chip-grid">
-                {GENRE_TAGS.filter((t) => matchQuick(t.label, t.en))
-                  .slice(0, quickFilter ? 34 : 14)
-                  .map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      className={`patch-chip ${patch.genres.includes(tag.id) ? 'selected-accent' : ''}`}
-                      onClick={() => toggleQuickTag('genres', tag.id, 3)}
-                    >
-                      {tag.isTrend && <span className="trend-dot-inline" aria-hidden="true" />}
-                      {tag.label}
-                    </button>
-                  ))}
-              </div>
-            </div>
-
-            <div className="field-group">
-              <span className="field-hint">악기 빠른 토글</span>
-              <div className="chip-grid">
-                {INSTRUMENT_TAGS.filter((t) => matchQuick(t.label, t.en))
-                  .slice(0, quickFilter ? 36 : 14)
-                  .map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      className={`patch-chip ${patch.instruments.includes(tag.id) ? 'selected' : ''}`}
-                      onClick={() => toggleQuickTag('instruments', tag.id, 6)}
-                    >
-                      {tag.isTrend && <span className="trend-dot-inline" aria-hidden="true" />}
-                      {tag.label}
-                    </button>
-                  ))}
-              </div>
-            </div>
-
-            <div className="field-group">
-              <span className="field-hint">분위기 / 보컬 빠른 토글</span>
-              <div className="chip-grid">
-                {MOOD_TAGS.filter((t) => matchQuick(t.label, t.en))
-                  .slice(0, quickFilter ? 28 : 10)
-                  .map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      className={`patch-chip ${patch.moods.includes(tag.id) ? 'selected' : ''}`}
-                      onClick={() => toggleQuickTag('moods', tag.id, 4)}
-                    >
-                      {tag.label}
-                    </button>
-                  ))}
-                {VOCAL_TAGS.filter((t) => matchQuick(t.label, t.en))
-                  .slice(0, quickFilter ? 24 : 10)
-                  .map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      className={`patch-chip ${patch.vocals.includes(tag.id) ? 'selected' : ''}`}
-                      onClick={() => toggleQuickTag('vocals', tag.id, 2)}
-                    >
-                      {tag.label}
-                    </button>
-                  ))}
-              </div>
+              <button
+                type="button"
+                className={`copy-mini-btn ${copiedKey === 'style' ? 'copied' : ''}`}
+                onClick={() => void handleCopy(finalStylePrompt, 'style', '최종 프롬프트')}
+              >
+                {copiedKey === 'style' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'style' ? '복사됨' : '복사'}
+              </button>
             </div>
           </div>
+          <pre className="output-code">{finalStylePrompt}</pre>
+        </section>
+
+        {finalExcludePrompt && (
+          <section className="output-block" aria-label="제외 스타일">
+            <div className="output-block-head">
+              <span className="output-block-label">Exclude Styles (부정 태그)</span>
+              <button
+                type="button"
+                className={`copy-mini-btn ${copiedKey === 'exclude' ? 'copied' : ''}`}
+                onClick={() => void handleCopy(finalExcludePrompt, 'exclude', 'Exclude Styles')}
+              >
+                {copiedKey === 'exclude' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'exclude' ? '복사됨' : '복사'}
+              </button>
+            </div>
+            <pre className="output-code">{finalExcludePrompt}</pre>
+          </section>
         )}
       </div>
 
-      {/* Custom Lyrics Editor */}
-      <div className="field-group">
-        <div className="field-label-row">
-          <label htmlFor="custom-lyrics-input" className="field-label">
-            <FileAudio size={15} />
-            별도 가사 입력
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="field-hint">
-              {lineCount}줄 · {customLyrics.length}자
+      {/* Block 2: Single Clean Lyrics Output with Structure-Only Meta-tags */}
+      {customLyrics.trim() ? (
+        <section className="output-block" aria-label="최종 가사 (구성 메타태그)">
+          <div className="output-block-head">
+            <span className="output-block-label">
+              최종 가사 ([Intro] · [Verse 1] · [Chorus] 구성 태그 전용)
             </span>
             <button
               type="button"
-              className="btn-ghost"
-              onClick={() => onChangeLyrics(SAMPLE_LYRICS)}
+              className={`copy-mini-btn ${copiedKey === 'lyrics' ? 'copied' : ''}`}
+              onClick={() => void handleCopy(cleanStructuredLyrics, 'lyrics', '최종 가사')}
             >
-              샘플 넣기
+              {copiedKey === 'lyrics' ? <Check size={13} /> : <Copy size={13} />}
+              {copiedKey === 'lyrics' ? '복사됨' : '복사'}
             </button>
-            {customLyrics && (
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => onChangeLyrics('')}
-              >
-                <Eraser size={13} />
-                비우기
-              </button>
-            )}
           </div>
-        </div>
-        <textarea
-          id="custom-lyrics-input"
-          className="studio-textarea lyrics-editor"
-          value={customLyrics}
-          onChange={(e) => onChangeLyrics(e.target.value)}
-          placeholder="직접 작성한 가사를 붙여넣거나, 1번 메뉴에서 생성한 가사를 보내보세요. 빈 줄로 문단을 나누면 [Verse]와 [Chorus]를 더 정확히 배치합니다."
-          required
-        />
-      </div>
-
-      {/* Auto-tag toggle */}
-      <div className="toggle-row">
-        <div className="toggle-copy">
-          <div className="field-label">
-            <Wand2 size={15} />
-            [Verse] / [Chorus] 및 연주 지시 태그 자동 배치
+          <div className="lyrics-output export-lyrics-tall">
+            {cleanStructuredLyrics.split('\n').map((line, i) => {
+              const isMetaTag = /^\[.*\]$/.test(line.trim());
+              return (
+                <div
+                  key={i}
+                  className={isMetaTag ? 'lyric-tag-line' : 'lyric-text-line'}
+                >
+                  {line || '\u00A0'}
+                </div>
+              );
+            })}
           </div>
-          <span className="field-hint">
-            가사 원문은 유지하면서 선택한 악기와 보컬에 맞는 섹션 연출 태그를 삽입합니다.
-          </span>
+        </section>
+      ) : (
+        <div className="monitor-empty export-empty-box">
+          <h3>아직 1단계에서 생성된 가사가 없습니다</h3>
+          <p>
+            [1. 가사 생성]에서 가사를 먼저 만들면 이곳에 구성 메타태그(`[Intro]`, `[Verse 1]` 등)만 깔끔하게 정리된 최종 가사와 프롬프트가 표시됩니다.
+          </p>
+          <button
+            type="button"
+            className="monitor-action-btn compact primary"
+            onClick={onGoToLyrics}
+            style={{ marginTop: 6 }}
+          >
+            <FileText size={14} />
+            1. 가사 생성으로 이동
+          </button>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={autoStructure}
-          className={`toggle-btn ${autoStructure ? 'on' : ''}`}
-          onClick={() => setAutoStructure((v) => !v)}
-        >
-          {autoStructure ? '자동 배치 ON' : '원문 유지'}
-        </button>
-      </div>
-
-      <div className="field-group">
-        <label htmlFor="lyric-studio-directive" className="field-label">
-          추가 보컬 / 편곡 연출 요청 (선택)
-        </label>
-        <input
-          id="lyric-studio-directive"
-          type="text"
-          className="studio-input"
-          value={customDirective}
-          onChange={(e) => setCustomDirective(e.target.value)}
-          placeholder="예: 후반부 후렴에서 스트링이 폭발적으로 고조되게, 1절은 속삭이듯 시작"
-        />
-      </div>
-
-      <div className="deck-actions">
-        <button
-          type="button"
-          className="btn-bridge"
-          disabled={!customLyrics.trim()}
-          onClick={() => onSendToWebAi(autoStructure, customDirective)}
-        >
-          <ExternalLink size={15} />
-          구독 웹 AI로 생성
-        </button>
-        <button
-          type="submit"
-          className="btn-primary"
-          disabled={isLoading || !customLyrics.trim()}
-        >
-          <Sparkles size={16} />
-          {isLoading ? '가사 맞춤 프롬프트 생성 중...' : '가사 맞춤 프롬프트 생성'}
-        </button>
-      </div>
-    </form>
+      )}
+    </section>
   );
 };

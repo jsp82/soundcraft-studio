@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -6,6 +6,8 @@ import {
   Copy,
   History,
   Loader2,
+  Pencil,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -21,7 +23,9 @@ interface OutputMonitorProps {
   history: PromptResult[];
   onSelectHistory: (item: PromptResult) => void;
   onClearHistory: () => void;
-  onSendLyricsToStudio: (lyrics: string, patch?: StudioPatch) => void;
+  onUpdateResultLyrics: (nextLyrics: string) => void;
+  onProceedToBuilder: (lyrics: string) => void;
+  onProceedToSunoPrompt: (lyrics?: string) => void;
   onApplyPatchToBuilder: (patch: StudioPatch) => void;
   onNotify: (msg: string) => void;
 }
@@ -35,11 +39,18 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
   history,
   onSelectHistory,
   onClearHistory,
-  onSendLyricsToStudio,
+  onUpdateResultLyrics,
+  onProceedToBuilder,
+  onProceedToSunoPrompt,
   onApplyPatchToBuilder,
   onNotify,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isEditingLyrics, setIsEditingLyrics] = useState(false);
+
+  useEffect(() => {
+    setIsEditingLyrics(false);
+  }, [result?.id]);
 
   const handleCopy = async (text: string, key: string, label: string) => {
     try {
@@ -150,26 +161,28 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
               </div>
             </div>
 
-            {/* Style Prompt */}
-            <section className="output-block" aria-label="스타일 프롬프트">
-              <div className="output-block-head">
-                <span className="output-block-label">Style Prompt ({result.platform.toUpperCase()})</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className={`char-meter ${styleLen > 200 && platform === 'suno' ? 'warn' : ''}`}>
-                    {styleLen} / {maxGuide}자
-                  </span>
-                  <button
-                    type="button"
-                    className={`copy-mini-btn ${copiedKey === 'style' ? 'copied' : ''}`}
-                    onClick={() => handleCopy(result.stylePrompt, 'style', 'Style Prompt')}
-                  >
-                    {copiedKey === 'style' ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedKey === 'style' ? '복사됨' : '복사'}
-                  </button>
+            {/* Style Prompt (hidden when lyrics-only mode returns empty stylePrompt) */}
+            {result.stylePrompt && (
+              <section className="output-block" aria-label="스타일 프롬프트">
+                <div className="output-block-head">
+                  <span className="output-block-label">Style Prompt ({result.platform.toUpperCase()})</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className={`char-meter ${styleLen > 200 && platform === 'suno' ? 'warn' : ''}`}>
+                      {styleLen} / {maxGuide}자
+                    </span>
+                    <button
+                      type="button"
+                      className={`copy-mini-btn ${copiedKey === 'style' ? 'copied' : ''}`}
+                      onClick={() => handleCopy(result.stylePrompt, 'style', 'Style Prompt')}
+                    >
+                      {copiedKey === 'style' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedKey === 'style' ? '복사됨' : '복사'}
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <pre className="output-code">{result.stylePrompt}</pre>
-            </section>
+                <pre className="output-code">{result.stylePrompt}</pre>
+              </section>
+            )}
 
             {/* Exclude Prompt */}
             {result.excludePrompt && (
@@ -190,40 +203,87 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
             )}
 
             {/* Lyrics / Structure */}
-            {result.lyrics && (
+            {(result.lyrics || isEditingLyrics) && (
               <section className="output-block" aria-label="가사 및 곡 구조">
                 <div className="output-block-head">
                   <span className="output-block-label">
-                    {result.sourceTab === 'lyrics' ||
-                    result.sourceTab === 'lyric-studio' ||
-                    result.lyrics
-                      .split('\n')
-                      .some((l) => l.trim() && !/^\[.*\]$/.test(l.trim()))
-                      ? 'Structured Lyrics (메타태그 포함)'
-                      : 'Song Structure Blueprint'}
+                    {(() => {
+                      const lines = result.lyrics.split('\n').map((l) => l.trim()).filter(Boolean);
+                      const hasMetaTags = lines.some((l) => /^\[.*\]$/.test(l));
+                      const hasLyricLines = lines.some((l) => !/^\[.*\]$/.test(l));
+                      if (!hasLyricLines) return 'Song Structure Blueprint';
+                      return hasMetaTags
+                        ? 'Structured Lyrics (메타태그 포함)'
+                        : 'Pure Lyrics (메타태그 제외)';
+                    })()}
+                    {result.originalLyrics &&
+                      result.originalLyrics !== result.lyrics && (
+                        <span className="edited-badge">수정됨</span>
+                      )}
                   </span>
-                  <button
-                    type="button"
-                    className={`copy-mini-btn ${copiedKey === 'lyrics' ? 'copied' : ''}`}
-                    onClick={() => handleCopy(result.lyrics, 'lyrics', '가사/구조')}
-                  >
-                    {copiedKey === 'lyrics' ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedKey === 'lyrics' ? '복사됨' : '복사'}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {result.originalLyrics &&
+                      result.originalLyrics !== result.lyrics && (
+                        <button
+                          type="button"
+                          className="copy-mini-btn"
+                          onClick={() => {
+                            onUpdateResultLyrics(result.originalLyrics!);
+                            onNotify('생성 직후 원본 가사로 복원했습니다');
+                          }}
+                        >
+                          <RotateCcw size={12} />
+                          원본 복원
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      className={`copy-mini-btn ${isEditingLyrics ? 'editing-active' : ''}`}
+                      onClick={() => {
+                        if (isEditingLyrics) {
+                          setIsEditingLyrics(false);
+                          onNotify('수정한 가사가 저장되었습니다');
+                        } else {
+                          setIsEditingLyrics(true);
+                        }
+                      }}
+                    >
+                      {isEditingLyrics ? <Check size={13} /> : <Pencil size={12} />}
+                      {isEditingLyrics ? '편집 완료' : '가사 수정'}
+                    </button>
+                    <button
+                      type="button"
+                      className={`copy-mini-btn ${copiedKey === 'lyrics' ? 'copied' : ''}`}
+                      onClick={() => handleCopy(result.lyrics, 'lyrics', '가사/구조')}
+                    >
+                      {copiedKey === 'lyrics' ? <Check size={13} /> : <Copy size={13} />}
+                      {copiedKey === 'lyrics' ? '복사됨' : '복사'}
+                    </button>
+                  </div>
                 </div>
-                <div className="lyrics-output">
-                  {result.lyrics.split('\n').map((line, i) => {
-                    const isMetaTag = /^\[.*\]$/.test(line.trim());
-                    return (
-                      <div
-                        key={i}
-                        className={isMetaTag ? 'lyric-tag-line' : 'lyric-text-line'}
-                      >
-                        {line || '\u00A0'}
-                      </div>
-                    );
-                  })}
-                </div>
+                {isEditingLyrics ? (
+                  <textarea
+                    className="lyrics-edit-area"
+                    value={result.lyrics}
+                    onChange={(e) => onUpdateResultLyrics(e.target.value)}
+                    aria-label="결과 가사 직접 수정"
+                    placeholder="가사와 [Intro], [Verse], [Chorus] 메타태그를 자유롭게 수정하세요."
+                  />
+                ) : (
+                  <div className="lyrics-output">
+                    {result.lyrics.split('\n').map((line, i) => {
+                      const isMetaTag = /^\[.*\]$/.test(line.trim());
+                      return (
+                        <div
+                          key={i}
+                          className={isMetaTag ? 'lyric-tag-line' : 'lyric-text-line'}
+                        >
+                          {line || '\u00A0'}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             )}
 
@@ -251,11 +311,20 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
                 <button
                   type="button"
                   className="monitor-action-btn primary"
-                  onClick={() =>
-                    onSendLyricsToStudio(result.lyrics, result.extractedPatch)
-                  }
+                  onClick={() => onProceedToBuilder(result.lyrics)}
                 >
-                  4번 스튜디오로 가사 보내기
+                  다음: 2. 테마 빌더로 이동
+                  <ArrowRight size={15} />
+                </button>
+              )}
+
+              {result.sourceTab === 'builder' && (
+                <button
+                  type="button"
+                  className="monitor-action-btn primary"
+                  onClick={() => onProceedToSunoPrompt()}
+                >
+                  다음: 3. Suno AI 프롬프트 생성
                   <ArrowRight size={15} />
                 </button>
               )}
@@ -267,7 +336,7 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
                   onClick={() => onApplyPatchToBuilder(result.extractedPatch!)}
                 >
                   <SlidersHorizontal size={15} />
-                  3번 패치 빌더에 적용
+                  2. 테마 빌더에 적용
                 </button>
               )}
             </div>

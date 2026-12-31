@@ -1,11 +1,14 @@
 import {
   GENRE_TAGS,
   LYRIC_STYLE_OPTIONS,
+  LYRIC_TECHNIQUE_OPTIONS,
+  STRUCTURE_PRESET_METAS,
   getTagById,
   getTagEnglish,
   getTagLabels,
 } from '../data/musicCatalog';
 import {
+  CustomSongSection,
   LyricRequest,
   PromptResult,
   StudioPatch,
@@ -508,13 +511,49 @@ function getGenreProfile(genreId: string): GenreLyricProfile {
   return GENRE_PROFILES.pop;
 }
 
+function summarizeTopicForLine(rawTopic: string): string {
+  const firstSentence = rawTopic
+    .trim()
+    .split(/[\n.!?]+/)
+    .map((s) => s.trim())
+    .find(Boolean) || '밤하늘 아래의 작은 위로';
+  if (firstSentence.length <= 24) return firstSentence;
+  return firstSentence.slice(0, 22).trim();
+}
+
+function fitLinesToCount(baseLines: string[], extraPool: string[], targetCount: number): string[] {
+  const safeCount = Math.max(1, Math.min(16, targetCount));
+  const combined = [...baseLines, ...extraPool];
+  const result: string[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    result.push(combined[i % combined.length]);
+  }
+  return result;
+}
+
+function formatSectionTag(
+  sec: CustomSongSection,
+  genreDefaultTag?: string,
+): string {
+  const rawTag = sec.tag.trim() || genreDefaultTag || `[${sec.name}]`;
+  const barSuffix = `${sec.barCount} bars`;
+  if (/\bbars?\b/i.test(rawTag)) return rawTag;
+  if (rawTag.startsWith('[') && rawTag.endsWith(']')) {
+    return `${rawTag.slice(0, -1)} - ${barSuffix}]`;
+  }
+  return `[${rawTag} - ${barSuffix}]`;
+}
+
 export function generateLocalLyrics(
   req: LyricRequest,
   platform: TargetPlatform,
   variationSeed = 0,
+  currentPatch?: StudioPatch,
 ): PromptResult {
-  const topic = req.topic.trim() || '밤하늘 아래의 작은 위로';
-  const genreTag = getTagById(req.genreId) ?? GENRE_TAGS[0];
+  const rawTopic = req.topic.trim() || '밤하늘 아래의 작은 위로';
+  const topic = summarizeTopicForLine(rawTopic);
+  const resolvedGenreId = req.genreId || currentPatch?.genres[0] || 'pop';
+  const genreTag = getTagById(resolvedGenreId) ?? GENRE_TAGS[0];
   const profile = getGenreProfile(genreTag.id);
   const kw = req.extraKeywords.trim();
   const moodNote = req.moodNote.trim();
@@ -524,10 +563,20 @@ export function generateLocalLyrics(
 
   const pickTemplate = <T,>(arr: T[]): T => arr[variationSeed % arr.length];
   const styles = req.writingStyles ?? [];
+  const techniques = req.lyricTechniques ?? [];
   const hasStyle = (id: string) => styles.includes(id);
-  const selectedStyleLabels = styles
-    .map((id) => LYRIC_STYLE_OPTIONS.find((s) => s.id === id)?.label)
-    .filter((v): v is string => Boolean(v));
+  const hasTech = (id: string) => techniques.includes(id);
+  const selectedStyleLabels = [
+    ...styles
+      .map((id) => LYRIC_STYLE_OPTIONS.find((s) => s.id === id)?.label)
+      .filter((v): v is string => Boolean(v)),
+    ...techniques
+      .map((id) => LYRIC_TECHNIQUE_OPTIONS.find((t) => t.id === id)?.label)
+      .filter((v): v is string => Boolean(v)),
+  ];
+
+  const isPolite = req.speechTone === 'polite';
+  const endVerb = (casual: string, polite: string) => (isPolite ? polite : casual);
 
   let verse1Lines = useKo
     ? pickTemplate(profile.koVerseTemplates)(topic, kw, moodNote)
@@ -541,14 +590,14 @@ export function generateLocalLyrics(
     ? profile.koImagery[variationSeed % profile.koImagery.length]
     : profile.enImagery[variationSeed % profile.enImagery.length];
 
-  // Apply selected writing style nuances to Verse 1 & Hook
+  // Apply selected writing style & technique nuances
   if (useKo) {
     if (hasStyle('direct') || hasStyle('raw-confession')) {
       verse1Lines = [
-        `돌려 말하지 않을게, 지금 내 머릿속은 온통 ${topic}`,
-        `괜찮은 척 숨기는 건 이제 그만하고 싶어`,
-        `${kw || '오늘의 진심'}을 있는 그대로 꺼내어 놓을게`,
-        `${moodNote || '솔직하고 분명한'} 목소리로 지금 바로 말해`,
+        `돌려 말하지 ${endVerb('않을게', '않을게요')}, 지금 내 머릿속은 온통 ${topic}`,
+        `괜찮은 척 숨기는 건 이제 그만하고 ${endVerb('싶어', '싶어요')}`,
+        `${kw || '오늘의 진심'}을 있는 그대로 꺼내어 ${endVerb('놓을게', '놓을게요')}`,
+        `${moodNote || '솔직하고 분명한'} 목소리로 지금 바로 ${endVerb('말해', '말해요')}`,
       ];
     } else if (hasStyle('poetic') || hasStyle('metaphorical')) {
       verse1Lines = [
@@ -559,40 +608,47 @@ export function generateLocalLyrics(
       ];
     } else if (hasStyle('conversational') || hasStyle('comfort-letter')) {
       verse1Lines = [
-        `있잖아, 오늘 하루는 ${topic} 때문에 꽤 버거웠지`,
-        `아무한테도 말 못 하고 혼자 삼켰던 마음 다 알아`,
-        `잠깐 앉아서 ${kw || '따뜻한 숨'} 한 번만 크게 고르자`,
-        `${moodNote || '편안한'} 말투로 건네는 이 노래가 네 편이 되어줄게`,
+        `${endVerb('있잖아', '저기요')}, 오늘 하루는 ${topic} 때문에 꽤 ${endVerb('버거웠지', '버거우셨죠')}`,
+        `아무한테도 말 못 하고 혼자 삼켰던 마음 다 ${endVerb('알아', '알아요')}`,
+        `잠깐 앉아서 ${kw || '따뜻한 숨'} 한 번만 크게 ${endVerb('고르자', '골라요')}`,
+        `${moodNote || '편안한'} 말투로 건네는 이 노래가 편이 되어${endVerb('줄게', '드릴게요')}`,
       ];
-    } else if (hasStyle('punchline')) {
+    } else if (hasStyle('diary-monologue')) {
+      verse1Lines = [
+        `오늘 밤 일기장 첫 줄에 조용히 적어 내려간 ${topic}`,
+        `누구에게 보여줄 생각 없이 혼자 되뇌던 마음의 조각`,
+        `${kw || '식은 커피 잔'} 옆에 멈춘 시계가 천천히 새벽을 건너`,
+        `${moodNote || '담담한'} 내 목소리만 방 안에 잔잔히 남아`,
+      ];
+    } else if (hasTech('punchline') || hasTech('rhyme-heavy')) {
       verse1Lines = [
         `박자 위에 정확히 꽂아 넣는 오늘의 키워드 ${topic}`,
         `흔들리는 소음 사이 내 라임만 선명히 남아, keep it locked`,
         `${kw || '나의 기록'}을 증명으로 바꿔, 매 마디가 펀치라인`,
         `${moodNote || '날카로운'} 호흡으로 판을 뒤집어, right on time`,
       ];
-    } else if (hasStyle('storytelling')) {
+    } else if (hasStyle('storytelling') || hasTech('time-place')) {
       verse1Lines = [
-        `해가 저문 골목 모퉁이, ${imagery} 아래 멈춰 선 순간`,
+        `새벽 두 시 골목 모퉁이, ${imagery} 아래 멈춰 선 순간`,
         `주머니 속 오래된 기억처럼 ${topic}이 장면처럼 펼쳐져`,
         `${kw || '스쳐 간 발걸음'}을 따라 카메라가 천천히 움직이고`,
         `어제와 오늘이 겹치는 그 자리에서 이야기가 시작돼`,
       ];
     }
 
-    if (hasStyle('minimal-hook')) {
+    if (hasStyle('minimal-hook') || hasTech('chant-hook')) {
       hookLines = [
         `${topic}, 지금 이 순간 그대로`,
         `${kw || '작은 빛'}만 남기고 다 비워내`,
-        `Stay right here, 서두르지 마`,
+        `Stay right here, 서두르지 ${endVerb('마', '마요')}`,
         `${topic}, 천천히 번져가`,
       ];
     } else if (hasStyle('direct')) {
       hookLines = [
-        `나는 분명히 말해, 지금 필요한 건 ${topic}`,
-        `더는 망설이지 않아, ${kw || '내 진심'}을 걸어`,
+        `나는 분명히 ${endVerb('말해', '말해요')}, 지금 필요한 건 ${topic}`,
+        `더는 망설이지 ${endVerb('않아', '않아요')}, ${kw || '내 진심'}을 걸어`,
         `있는 그대로의 나를 숨기지 않을 테니`,
-        `지금 이 노래로 분명하게 답할게`,
+        `지금 이 노래로 분명하게 ${endVerb('답할게', '답할게요')}`,
       ];
     }
   } else {
@@ -613,13 +669,47 @@ export function generateLocalLyrics(
     }
   }
 
+  const introLyricLines = useKo
+    ? [
+        `${imagery} 위로 조용히 번지는 ${topic}의 첫 숨결`,
+        `${kw || '작은 울림'}을 따라 지금 이 이야기가 시작돼`,
+        `잠시 눈을 감고, 느리게 흐르는 리듬에 귀를 기울여`,
+        `${moodNote || '담담한'} 밤의 문턱에서 첫 문장을 꺼내어 봐`,
+      ]
+    : [
+        `Soft glow of ${imagery}, opening the frame of ${topic}`,
+        `Take a quiet breath as ${kw || 'the first chord'} starts to bloom`,
+        `Let the midnight pulse carry the first whisper in`,
+        `Before the beat drops, listen closely where we begin`,
+      ];
+
+  const extraKoPool = [
+    hasTech('sensory-detail')
+      ? `차가운 공기 끝에 닿은 ${kw || '따뜻한 온기'}가 손끝에 선명해`
+      : `${imagery} 사이로 조용히 번져가는 ${topic}의 기억`,
+    hasTech('question-plea')
+      ? `너도 지금 이 밤 어딘가에서 같은 하늘을 보고 ${endVerb('있니', '있나요')}?`
+      : `잠시 멈춰 선 발걸음 위로 ${moodNote || '깊은'} 여운이 내려앉아`,
+    hasTech('contrast-paradox')
+      ? `가장 어두운 밤일수록 ${kw || '작은 불빛'}은 더 눈부시게 빛나`
+      : `말하지 못했던 마음을 이 리듬에 조용히 실어 보내`,
+    `한 마디 한 마디 쌓여가는 오늘의 진심이 노래가 돼`,
+  ];
+
+  const extraEnPool = [
+    `Every quiet heartbeat echoes ${topic} through the room`,
+    `Holding onto ${kw || 'a silver spark'} across the midnight gloom`,
+    `Step by step the melody turns heavy skies to gold`,
+    `Line by line the honest story finally unfolds`,
+  ];
+
   // Distinct Final Chorus lyrics (always different from 1st/2nd Chorus)
   const finalChorusLines = useKo
     ? hasStyle('direct') || hasStyle('raw-confession')
       ? [
-          `이제는 확실히 알겠어, ${topic}이 날 여기까지 데려왔다는 걸`,
+          `이제는 확실히 ${endVerb('알겠어', '알겠어요')}, ${topic}이 날 여기까지 데려왔다는 걸`,
           `흔들렸던 어제마저 전부 내 힘이 되었으니까`,
-          `${kw || '이 솔직한 진심'}을 끝까지 놓지 않고 걸어갈게`,
+          `${kw || '이 솔직한 진심'}을 끝까지 놓지 않고 ${endVerb('걸어갈게', '걸어갈게요')}`,
           `더 크게 울려 퍼져라, 오늘 새로 쓰는 나의 마지막 노래`,
         ]
       : hasStyle('poetic') || hasStyle('metaphorical')
@@ -629,7 +719,7 @@ export function generateLocalLyrics(
             `${kw || '남겨진 온기'}가 바람을 타고 저 멀리 번져갈 때`,
             `끝이 아닌 새로운 계절의 첫 문장을 함께 노래해`,
           ]
-        : hasStyle('punchline') || req.structure === 'rap-focused' || req.structure === 'rap-hook'
+        : hasTech('punchline') || req.structure === 'rap-focused' || req.structure === 'rap-hook'
           ? [
               `마지막 마디까지 밀어붙여, 판을 끝내는 ${topic}`,
               `처음보다 더 뜨겁게 터져 나오는 ${kw || '진짜 나의 훅'}`,
@@ -680,7 +770,7 @@ export function generateLocalLyrics(
   const bridgeLines = useKo
     ? [
         `잠시 모든 소음이 멈추는 이 순간`,
-        `솔직한 목소리로 너에게 건네는 말`,
+        `솔직한 목소리로 ${endVerb('너에게 건네는 말', '건네는 진심')}`,
         `${topic}, 그것만으로 충분했던 우리`,
         `다시 한 번 크게 숨을 들이마셔`,
       ]
@@ -693,7 +783,9 @@ export function generateLocalLyrics(
 
   const outroLines = useKo
     ? [
-        `${imagery} 사이로 천천히 번지는 여운`,
+        hasTech('bookend-arc')
+          ? `처음 마주했던 ${imagery} 아래, 이제는 웃으며 남기는 ${topic}`
+          : `${imagery} 사이로 천천히 번지는 여운`,
         `${topic}의 노래가 조용히 남아`,
         useMix ? `(Fade out... ${topic}, stay with me)` : `(잔잔하게 페이드아웃)`,
       ]
@@ -703,93 +795,101 @@ export function generateLocalLyrics(
         `(Gentle fade out)`,
       ];
 
-  const sections: string[] = [];
-  const pushSection = (header: string, lines?: string[]) => {
-    sections.push(lines ? `${header}\n${lines.join('\n')}` : header);
-  };
+  const activeSections: CustomSongSection[] =
+    req.sections && req.sections.length > 0
+      ? req.sections
+      : (
+          STRUCTURE_PRESET_METAS.find((m) => m.value === req.structure) ??
+          STRUCTURE_PRESET_METAS[0]
+        ).createSections();
 
-  if (req.structure === 'rap-hook') {
-    pushSection(profile.introTag);
-    pushSection('[Hook 1 - Signature Catchy Hook]', hookLines);
-    pushSection('[Verse 1 - Tight Rhythmic Rap]', [...verse1Lines, ...verse2Lines.slice(0, 2)]);
-    pushSection('[Hook 2 - Punchy Hook Reprise]', hookLines);
-    pushSection(profile.interludeTag);
-    pushSection('[Verse 2 - Flow Switch & Punchlines]', verse2Lines);
-    pushSection('[Final Hook - Evolved Variation Hook]', finalChorusLines);
-    pushSection(profile.outroTag, outroLines.slice(0, 2));
-  } else if (req.structure === 'rap-focused') {
-    pushSection(profile.introTag);
-    pushSection('[Verse 1 - Rhythmic Flow]', [...verse1Lines, ...verse2Lines.slice(0, 2)]);
-    pushSection(profile.chorusTag, hookLines);
-    pushSection('[Verse 2 - Double Time / Confident Delivery]', verse2Lines);
-    pushSection('[Chorus 2 - Heavy Groove Hook]', hookLines);
-    pushSection(profile.interludeTag);
-    pushSection(profile.bridgeTag, bridgeLines);
-    pushSection('[Final Chorus - Evolved Anthemic Variation]', finalChorusLines);
-    pushSection(profile.outroTag, outroLines);
-  } else if (req.structure === 'ballad-arc') {
-    pushSection(profile.introTag);
-    pushSection('[Verse 1 - Soft & Intimate]', verse1Lines);
-    pushSection('[Pre-Chorus - Gentle Build]', preChorusLines);
-    pushSection(profile.chorusTag, hookLines);
-    pushSection('[Verse 2 - Deeper Emotion]', verse2Lines);
-    pushSection(profile.bridgeTag, bridgeLines);
-    pushSection('[Final Chorus - Evolved Emotional Climax]', finalChorusLines);
-    pushSection(profile.interludeTag);
-    pushSection(profile.outroTag, outroLines);
-  } else {
-    pushSection(profile.introTag);
-    pushSection('[Verse 1]', verse1Lines);
-    pushSection('[Pre-Chorus]', preChorusLines);
-    pushSection(profile.chorusTag, hookLines);
-    pushSection('[Verse 2]', verse2Lines);
-    pushSection(profile.bridgeTag, bridgeLines);
-    pushSection('[Final Chorus - Evolved Variation]', finalChorusLines);
-    pushSection(profile.interludeTag);
-    pushSection(profile.outroTag, outroLines);
+  const extraPool = useKo ? extraKoPool : extraEnPool;
+  let verseIdx = 0;
+
+  const sections: string[] = [];
+  for (const sec of activeSections) {
+    const genreDefaultTag =
+      sec.kind === 'intro'
+        ? profile.introTag
+        : sec.kind === 'interlude'
+          ? profile.interludeTag
+          : sec.kind === 'bridge'
+            ? profile.bridgeTag
+            : sec.kind === 'outro'
+              ? profile.outroTag
+              : sec.kind === 'chorus'
+                ? profile.chorusTag
+                : undefined;
+
+    const header = formatSectionTag(sec, genreDefaultTag);
+
+    if (!sec.includeLyrics) {
+      sections.push(header);
+      continue;
+    }
+
+    let sourceLines: string[];
+    if (sec.kind === 'intro') {
+      sourceLines = introLyricLines;
+    } else if (sec.kind === 'verse') {
+      sourceLines = verseIdx === 0 ? verse1Lines : verse2Lines;
+      verseIdx += 1;
+    } else if (sec.kind === 'pre-chorus') {
+      sourceLines = preChorusLines;
+    } else if (sec.kind === 'chorus' || sec.kind === 'hook') {
+      sourceLines = hookLines;
+    } else if (sec.kind === 'final-chorus') {
+      sourceLines = finalChorusLines;
+    } else if (sec.kind === 'bridge') {
+      sourceLines = bridgeLines;
+    } else if (sec.kind === 'interlude') {
+      sourceLines = introLyricLines.slice(0, 2);
+    } else {
+      sourceLines = outroLines;
+    }
+
+    const fitted = fitLinesToCount(sourceLines, extraPool, sec.lineCount || 4);
+    sections.push(`${header}\n${fitted.join('\n')}`);
   }
 
-  const patch: StudioPatch = {
-    genres: [genreTag.id],
-    instruments: profile.defaultPatch.instruments ?? ['warm-piano', 'acoustic-guitar'],
-    moods: profile.defaultPatch.moods ?? ['nostalgic'],
-    vocals: profile.defaultPatch.vocals ?? ['female-soft'],
-    textures: profile.defaultPatch.textures ?? ['clean-modern'],
-    bpm: genreTag.defaultBpm ?? profile.defaultPatch.bpm ?? 92,
-    musicalKey: genreTag.defaultKey ?? profile.defaultPatch.musicalKey ?? 'C Major',
-    energy: profile.defaultPatch.energy ?? 'medium',
-    instrumental: false,
-  };
+  const totalBars = activeSections.reduce((acc, s) => acc + s.barCount, 0);
+  const introSection = activeSections.find((s) => s.kind === 'intro');
 
-  const langNuance =
-    req.language === 'ko'
-      ? ['Korean lyrics']
-      : req.language === 'mix'
-        ? ['Korean and English bilingual lyrics']
-        : ['English lyrics'];
-  const { stylePrompt, excludePrompt } = buildStylePromptFromPatch(patch, platform, langNuance);
+  const patch: StudioPatch = currentPatch
+    ? { ...currentPatch, instrumental: false }
+    : {
+        genres: [genreTag.id],
+        instruments: profile.defaultPatch.instruments ?? ['warm-piano', 'acoustic-guitar'],
+        moods: profile.defaultPatch.moods ?? ['nostalgic'],
+        vocals: profile.defaultPatch.vocals ?? ['female-soft'],
+        textures: profile.defaultPatch.textures ?? ['clean-modern'],
+        bpm: genreTag.defaultBpm ?? profile.defaultPatch.bpm ?? 92,
+        musicalKey: genreTag.defaultKey ?? profile.defaultPatch.musicalKey ?? 'C Major',
+        energy: profile.defaultPatch.energy ?? 'medium',
+        instrumental: false,
+      };
 
   return {
     id: createId(),
     sourceTab: 'lyrics',
-    title: `${genreTag.label} 가사 — ${topic}`,
+    title: `가사 초안 — ${topic}`,
     platform,
     engineUsed: 'local',
-    stylePrompt,
-    excludePrompt,
+    stylePrompt: '',
+    excludePrompt: '',
     lyrics: sections.join('\n\n'),
     metaSummary: {
       bpm: patch.bpm,
       key: patch.musicalKey,
-      genreLabels: getTagLabels(patch.genres),
-      moodLabels: getTagLabels(patch.moods),
-      vocalLabel: getTagLabels(patch.vocals).join(', ') || '보컬',
+      genreLabels: ['1단계 가사 생성'],
+      moodLabels: selectedStyleLabels.slice(0, 2),
+      vocalLabel: `${activeSections.length}섹션 · ${totalBars}마디`,
     },
     productionNotes: [
-      `장르 특성(${genreTag.label})${selectedStyleLabels.length > 0 ? `과 가사 표현(${selectedStyleLabels.join(', ')})` : ''}을 반영해 섹션 메타태그를 배치했습니다.`,
-      '마지막 코러스(Final Chorus / Final Hook)는 앞선 1·2번째 코러스와 다른 변주 가사로 생성되었으며, 2번째 코러스 직후 간주가 포함됩니다.',
+      `커스텀 곡 구성(${activeSections.length}개 섹션 · 총 ${totalBars}마디${introSection ? ` · 인트로 ${introSection.includeLyrics ? `가사 ${introSection.lineCount}줄 포함` : '연주 전용'}` : ''})에 맞춰 가사만 생성했습니다.`,
+      `선택한 작사 방식(${selectedStyleLabels.length > 0 ? selectedStyleLabels.join(', ') : '기본 문체'})을 반영했습니다. 우측에서 가사를 다듬은 뒤 [2. 테마 빌더]로 이동하세요.`,
     ],
-    extractedPatch: patch,
+    extractedPatch: currentPatch,
     createdAt: nowLabel(),
   };
 }
@@ -1242,7 +1342,7 @@ export function generateFromVibe(
     },
     productionNotes: [
       `입력 문구 "${cleanPhrase}"에서 장르(${getTagLabels(patch.genres).join(', ')})와 분위기(${getTagLabels(patch.moods).join(', ')})를 자동 매핑했습니다.`,
-      '상세 악기나 BPM을 직접 다듬고 싶다면 [3번 패치 빌더에 적용]을 눌러 이어서 수정할 수 있습니다.',
+      '상세 악기나 BPM을 직접 다듬고 싶다면 [2. 테마 빌더에 적용]을 눌러 이어서 수정할 수 있습니다.',
     ],
     extractedPatch: patch,
     createdAt: nowLabel(),
@@ -1261,38 +1361,16 @@ export function generateFromPatch(
 
   const genreLabels = getTagLabels(patch.genres);
   const moodLabels = getTagLabels(patch.moods);
-  const instEn = getTagEnglish(patch.instruments);
-
-  const blueprint = patch.instrumental
-    ? [
-        `[Intro - ${instEn[0] || 'Atmospheric Opening'}]`,
-        `[Section A - Core Groove & Main Motif]`,
-        `[Section B - ${instEn[1] || 'Melodic Layer'} Spotlight]`,
-        `[Bridge - Dynamic Breakdown & Texture]`,
-        `[Climax - Full Ensemble]`,
-        `[Outro - Clean Studio Fade]`,
-      ].join('\n\n')
-    : [
-        `[Intro - ${instEn.slice(0, 2).join(', ') || 'Setting the Mood'}]`,
-        `[Verse 1 - ${getTagEnglish(patch.vocals)[0] || 'Expressive Lead Vocal'}]`,
-        `[Pre-Chorus - Rising Tension]`,
-        `[Chorus - Full Band & Memorable Hook]`,
-        `[Verse 2 - Groove Continuation]`,
-        `[Bridge - Intimate Dynamic Shift]`,
-        `[Chorus - Final Emotional Peak]`,
-        `[Instrumental Interlude - ${instEn[0] || 'Expressive Instrumental'} Solo]`,
-        `[Outro - Soft Resolution]`,
-      ].join('\n\n');
 
   return {
     id: createId(),
     sourceTab: 'builder',
-    title: `${genreLabels.join(' × ') || '커스텀 패치'} (${patch.bpm} BPM)`,
+    title: `테마 프롬프트 — ${genreLabels.join(' × ') || '커스텀 패치'} (${patch.bpm} BPM)`,
     platform,
     engineUsed: 'local',
     stylePrompt,
     excludePrompt,
-    lyrics: blueprint,
+    lyrics: '',
     metaSummary: {
       bpm: patch.bpm,
       key: patch.musicalKey,
@@ -1303,8 +1381,8 @@ export function generateFromPatch(
         : getTagLabels(patch.vocals).join(', ') || '기본 보컬',
     },
     productionNotes: [
-      `선택한 패치(장르 ${patch.genres.length} · 악기 ${patch.instruments.length} · 무드 ${patch.moods.length})를 ${platform.toUpperCase()} 우선순위로 정돈했습니다.`,
-      '현재 선택한 패치는 4번 [가사 통합 스튜디오]와 자동 동기화됩니다.',
+      `선택한 테마(장르 ${patch.genres.length} · 악기 ${patch.instruments.length} · 분위기 ${patch.moods.length})로 ${platform.toUpperCase()} 전용 Style Prompt를 생성했습니다.`,
+      '[3. Suno AI 프롬프트] 단계에서 1단계 가사와 결합해 최종 복사할 수 있습니다.',
     ],
     extractedPatch: patch,
     createdAt: nowLabel(),
@@ -1378,13 +1456,65 @@ function analyzeLyricsNuances(rawLyrics: string): {
   };
 }
 
-function formatLyricsWithStudioTags(
+export function stripAllMetaTags(rawLyrics: string): string {
+  return rawLyrics
+    .split('\n')
+    .filter((line) => !/^\s*\[.*\]\s*$/.test(line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function simplifySectionMetaTags(rawLyrics: string): string {
+  return rawLyrics
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      const match = trimmed.match(/^\[([^\]]+)\]$/);
+      if (!match) return line;
+
+      const inner = match[1].trim();
+      // Remove extra descriptions after '-', '—', ':', ',' or '('
+      const base = inner
+        .split(/\s*[-—:,]\s*|\s*\(/)[0]
+        .replace(/\s+\d+\s*bars?$/i, '')
+        .trim();
+
+      if (/^instrumental(?:\s+(?:interlude|break|solo))?$/i.test(base) || /^interlude$/i.test(base)) {
+        return '[Interlude]';
+      }
+      if (/^intro$/i.test(base)) return '[Intro]';
+      if (/^outro$/i.test(base)) return '[Outro]';
+      if (/^pre[\s-]?chorus$/i.test(base)) return '[Pre-Chorus]';
+      if (/^bridge$/i.test(base)) return '[Bridge]';
+      if (/^final\s+chorus$/i.test(base)) return '[Final Chorus]';
+      if (/^final\s+hook$/i.test(base)) return '[Final Hook]';
+
+      const numbered = base.match(/^(verse|chorus|hook)\s*(\d*)$/i);
+      if (numbered) {
+        const label = numbered[1].charAt(0).toUpperCase() + numbered[1].slice(1).toLowerCase();
+        return numbered[2] ? `[${label} ${numbered[2]}]` : `[${label}]`;
+      }
+
+      return `[${base || inner}]`;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function formatLyricsWithStudioTags(
   rawLyrics: string,
   patch: StudioPatch,
-  autoStructure: boolean,
+  includeMetaTags: boolean,
 ): string {
   const trimmed = rawLyrics.trim();
   if (!trimmed) return '';
+
+  // When user turns OFF meta-tags, return clean pure lyrics with all [Bracket] tags removed
+  if (!includeMetaTags) {
+    return stripAllMetaTags(trimmed);
+  }
 
   const instEn = getTagEnglish(patch.instruments);
   const vocalEn = getTagEnglish(patch.vocals)[0] || 'Expressive Vocals';
@@ -1392,15 +1522,15 @@ function formatLyricsWithStudioTags(
   const interludeTag = `[Instrumental Interlude - ${instEn[0] || 'Expressive Instrumental'} Solo]`;
 
   const hasTags = /^\[.+\]/m.test(trimmed);
-  if (!autoStructure || hasTags) {
+  if (hasTags) {
     let body = trimmed;
-    if (hasTags && !/\[(instrumental\s*interlude|interlude|instrumental\s*break|guitar\s*solo|piano\s*solo)/im.test(body)) {
+    if (!/\[(instrumental\s*interlude|interlude|instrumental\s*break|guitar\s*solo|piano\s*solo)/im.test(body)) {
       const blocks = body.split(/\n\s*\n/);
       let chorusCount = 0;
       const withInterlude: string[] = [];
       for (const block of blocks) {
         withInterlude.push(block);
-        if (/^\[(?:final\s+)?chorus\b/i.test(block.trim())) {
+        if (/^\[(?:final\s+)?(?:chorus|hook)\b/i.test(block.trim())) {
           chorusCount += 1;
           if (chorusCount === 2) {
             withInterlude.push(interludeTag);
@@ -1483,7 +1613,7 @@ export function generateFromPatchAndLyrics(
   patch: StudioPatch,
   rawLyrics: string,
   platform: TargetPlatform,
-  autoStructure: boolean,
+  includeMetaTags: boolean,
   customDirective = '',
 ): PromptResult {
   const effectivePatch: StudioPatch = {
@@ -1503,7 +1633,7 @@ export function generateFromPatchAndLyrics(
     platform,
     extraNuances,
   );
-  const formattedLyrics = formatLyricsWithStudioTags(rawLyrics, effectivePatch, autoStructure);
+  const formattedLyrics = formatLyricsWithStudioTags(rawLyrics, effectivePatch, includeMetaTags);
 
   const genreLabels = getTagLabels(effectivePatch.genres);
   const moodLabels = getTagLabels(effectivePatch.moods);
@@ -1511,7 +1641,7 @@ export function generateFromPatchAndLyrics(
   return {
     id: createId(),
     sourceTab: 'lyric-studio',
-    title: `가사 맞춤 트랙 — ${genreLabels.join(' · ') || '커스텀'}`,
+    title: `Suno AI 최종 프롬프트 — ${genreLabels.join(' · ') || '커스텀 테마'}`,
     platform,
     engineUsed: 'local',
     stylePrompt,
@@ -1525,12 +1655,10 @@ export function generateFromPatchAndLyrics(
       vocalLabel: getTagLabels(effectivePatch.vocals).join(', '),
     },
     productionNotes: [
-      `가사 분석 결과: 정서(${analysis.detectedMoodText}), 평균 줄 길이(${analysis.avgLineLength}자)에 맞춰 보컬 표현 태그를 보강했습니다.`,
-      analysis.hasBracketTags
-        ? '입력하신 가사의 기존 섹션 태그([Verse], [Chorus] 등)를 유지하면서 인트로/아웃트로 연출을 보완했습니다.'
-        : autoStructure
-          ? '가사 문단을 분석해 Suno/Udio용 섹션 태그와 연주 지시문을 자동 배치했습니다.'
-          : '원문 가사를 유지하고 인트로/아웃트로 가이드만 최소한으로 추가했습니다.',
+      `가사 분석 결과: 정서(${analysis.detectedMoodText}), 평균 줄 길이(${analysis.avgLineLength}자)와 선택한 테마 빌더 설정을 결합했습니다.`,
+      includeMetaTags
+        ? '가사 메타태그 추가 [ON]: Suno/Udio용 섹션 태그([Intro], [Verse], [Chorus], [Instrumental Interlude], [Outro])를 반영했습니다.'
+        : '가사 메타태그 추가 [OFF]: 대괄호 메타태그를 모두 제거하고 순수 가사 텍스트만 깔끔하게 출력했습니다.',
     ],
     extractedPatch: effectivePatch,
     createdAt: nowLabel(),

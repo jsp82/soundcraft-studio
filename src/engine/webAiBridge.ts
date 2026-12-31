@@ -1,6 +1,6 @@
 import {
-  GENRE_TAGS,
   LYRIC_STYLE_OPTIONS,
+  LYRIC_TECHNIQUE_OPTIONS,
   getTagById,
   getTagEnglish,
   getTagLabels,
@@ -49,7 +49,7 @@ export function buildMasterPromptForLyrics(
   req: LyricRequest,
   platform: TargetPlatform,
 ): WebAiDraftContext {
-  const genreTag = getTagById(req.genreId) ?? GENRE_TAGS[0];
+  const genreTag = req.genreId ? getTagById(req.genreId) : undefined;
   const langLabel =
     req.language === 'ko'
       ? '한국어 (자연스럽고 리듬감 있는 한국어 작사)'
@@ -72,34 +72,77 @@ export function buildMasterPromptForLyrics(
     .filter((s): s is NonNullable<typeof s> => Boolean(s))
     .map((s) => `${s.label} (${s.en})`);
 
-  const masterPrompt = `당신은 최정상급 K-POP·글로벌 작사가이자 AI 음악(Suno/Udio) 프로듀서입니다.
-아래 요청에 맞춰 실제 노래로 불렀을 때 발음과 운율이 자연스럽게 살아나는 고품질 가사와 최적의 Style Prompt를 만들어 주세요.
+  const techniqueLines = (req.lyricTechniques ?? [])
+    .map((id) => LYRIC_TECHNIQUE_OPTIONS.find((t) => t.id === id))
+    .filter((t): t is NonNullable<typeof t> => Boolean(t))
+    .map((t) => `${t.label} (${t.en})`);
 
-- ${platformRuleText(platform)}
-- 가사 주제: ${req.topic || '밤하늘 아래의 작은 위로'}
-- 선택 장르: ${genreTag.label} (${genreTag.en})
+  const perspectiveMap: Record<LyricRequest['perspective'], string> = {
+    'first-to-you': '1인칭 화자 → 상대방(나 → 너)',
+    'first-solo': '1인칭 독백 (나 자신에게 건네는 이야기)',
+    'we-together': '1인칭 복수 (우리 함께)',
+    'third-person': '3인칭 관찰자 시점',
+  };
+
+  const toneMap: Record<LyricRequest['speechTone'], string> = {
+    casual: '친밀하고 솔직한 반말',
+    polite: '정중하고 다정한 존댓말',
+    mixed: '분위기에 따라 반말·존댓말 자연스럽게 혼합',
+  };
+
+  const sectionBlueprintLines =
+    req.sections && req.sections.length > 0
+      ? req.sections
+          .map((sec, idx) => {
+            const lyricRule = sec.includeLyrics
+              ? `가사 포함 (정확히 ${sec.lineCount}줄, 약 ${sec.barCount}마디 분량)`
+              : `연주 전용 — 가사 없이 메타태그만 배치 (약 ${sec.barCount}마디)`;
+            return `  ${idx + 1}. ${sec.name} ${sec.tag} — ${lyricRule} | 역할: ${sec.role}`;
+          })
+          .join('\n')
+      : `  ${structureLabel[req.structure]}`;
+
+  const masterPrompt = `당신은 최정상급 K-POP·글로벌 작사가입니다.
+아래 요청과 세부 곡 구성(섹션 순서·인트로 가사 여부·줄 수·마디 수)을 정확히 지켜 완성도 높은 가사만 작성해 주세요. (Style Prompt는 다음 단계에서 작성하므로 생략해도 됩니다.)
+
+- 가사 주제 (${req.topicMode === 'long' ? '상세 스토리/사연' : '핵심 주제'}):
+"""
+${req.topic || '밤하늘 아래의 작은 위로'}
+"""
 - 가사 언어: ${langLabel}
-- 곡 구성: ${structureLabel[req.structure]}
-- 가사 생성 방식 (표현 스타일): ${writingStyleLines.length > 0 ? writingStyleLines.join(' + ') : '장르와 주제에 가장 자연스러운 표현 방식'}
-- 정서/문체 톤: ${req.moodNote || '주제와 장르에 가장 잘 어울리는 자연스러운 톤'}
+- 표현 문체: ${writingStyleLines.length > 0 ? writingStyleLines.join(' + ') : '주제에 가장 자연스러운 문체'}
+- 세부 작사 기법: ${techniqueLines.length > 0 ? techniqueLines.join(' + ') : '자연스러운 리듬과 이미지 활용'}
+- 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}
+- 정서/문체 톤 메모: ${req.moodNote || '주제에 가장 잘 어울리는 자연스러운 톤'}
 - 꼭 녹여낼 키워드/소재: ${req.extraKeywords || '주제에 맞는 감각적인 이미지 자유롭게 활용'}
+
+[사용자 지정 곡 세부 구성 — 순서, 인트로 가사 여부, 줄 수, 마디 수를 반드시 준수]
+${sectionBlueprintLines}
+
 - 핵심 작사 지침:
-  1) 선택한 곡 구성의 섹션 순서를 정확히 지켜주세요.
-  2) 2번째 코러스(또는 2번째 훅) 바로 뒤에는 반드시 장르 악기 간주 태그([Instrumental Interlude - ...])를 넣어주세요.
-  3) 마지막 코러스(Final Chorus / Final Hook)는 앞선 1·2번째 코러스 가사와 똑같이 복붙하지 말고, 핵심 정서만 이어가며 문장과 표현을 새롭게 발전·변주해 주세요.
-${OUTPUT_FORMAT_GUIDE}`;
+  1) 위 섹션 순서와 각 섹션의 [가사 포함/연주 전용], [줄 수], [마디 수]를 엄격히 지켜주세요.
+  2) '연주 전용'으로 표시된 섹션(예: Intro 또는 Interlude)에는 가사 줄을 넣지 말고 대괄호 메타태그만 작성하세요. 반대로 Intro가 '가사 포함'이면 지정된 줄 수만큼 인트로 가사를 작성하세요.
+  3) 마지막 코러스(Final Chorus / Final Hook)는 앞선 1·2번째 코러스 가사와 똑같이 반복하지 말고, 핵심 정서만 이어가며 문장과 표현을 새롭게 발전·변주해 주세요.
+
+[출력 형식 규칙 — 반드시 아래 구분자를 사용해 가사만 답변해 주세요]
+===TITLE===
+곡의 느낌을 담은 짧은 한국어 제목
+===LYRICS===
+위 곡 구성을 따른 완성 가사
+===NOTES===
+- 작사 포인트 1~2줄 (한국어)`;
 
   return {
     sourceTab: 'lyrics',
-    title: `${genreTag.label} 가사 — ${req.topic || '새 트랙'}`,
+    title: `가사 초안 — ${(req.topic || '새 트랙').slice(0, 26)}`,
     platform,
     masterPrompt,
     fallbackMeta: {
-      bpm: genreTag.defaultBpm ?? 90,
-      key: genreTag.defaultKey ?? 'C Major',
-      genreLabels: [genreTag.label],
-      moodLabels: req.moodNote ? [req.moodNote] : ['웹 AI 맞춤 분위기'],
-      vocalLabel: '장르 맞춤 보컬',
+      bpm: genreTag?.defaultBpm ?? 90,
+      key: genreTag?.defaultKey ?? 'C Major',
+      genreLabels: genreTag ? [genreTag.label] : ['테마 미지정 (2단계에서 선택)'],
+      moodLabels: req.moodNote ? [req.moodNote] : ['가사 중심'],
+      vocalLabel: '보컬',
     },
   };
 }
@@ -155,8 +198,8 @@ export function buildMasterPromptForPatch(
     : getTagLabels(patch.vocals).join(', ') || '트랙에 어울리는 리드 보컬';
   const texturesKr = getTagLabels(patch.textures).join(', ') || '현대적 스튜디오 마스터';
 
-  const masterPrompt = `당신은 최정상급 AI 음악(Suno/Udio) 프로듀서입니다.
-아래 스튜디오 패치 조합이 서로 충돌하지 않고 하나의 완성된 상업 음원처럼 어우러지도록 영문 Style Prompt와 곡 전개 블루프린트를 정교하게 다듬어 주세요.
+  const masterPrompt = `당신은 최정상급 AI 음악(Suno/Udio) 사운드 디자이너입니다.
+아래 스튜디오 테마 조합이 서로 충돌하지 않고 하나의 완성된 상업 음원처럼 어우러지도록 영문 Style Prompt와 Exclude Styles 프롬프트만 작성해 주세요. (가사는 작성하지 마세요.)
 
 - ${platformRuleText(platform)}
 - 장르: ${genresKr}${genresEn ? ` (${genresEn})` : ''}
@@ -166,7 +209,16 @@ export function buildMasterPromptForPatch(
 - 믹싱 & 프로덕션 질감: ${texturesKr}
 - 템포 / 조성 / 에너지: ${patch.bpm} BPM / ${patch.musicalKey} / Energy: ${patch.energy}
 - 추가 프로듀서 요청: ${customNote.trim() || '없음'}
-${OUTPUT_FORMAT_GUIDE}`;
+
+[출력 형식 규칙 — 반드시 아래 구분자를 사용해 프롬프트만 답변해 주세요]
+===TITLE===
+테마를 대표하는 짧은 한국어 제목
+===STYLE===
+타겟 플랫폼에 최적화된 고품질 영문 Style Prompt (아티스트 실명 제외)
+===EXCLUDE===
+피해야 할 사운드 요소 영문 콤마 태그
+===NOTES===
+- 이 사운드 조합의 핵심 포인트 1~2줄 (한국어)`;
 
   return {
     sourceTab: 'builder',
@@ -190,7 +242,7 @@ export function buildMasterPromptForLyricStudio(
   patch: StudioPatch,
   rawLyrics: string,
   platform: TargetPlatform,
-  autoStructure: boolean,
+  includeMetaTags: boolean,
   customDirective = '',
 ): WebAiDraftContext {
   const genresKr = getTagLabels(patch.genres).join(', ') || '가사에 어울리는 장르';
@@ -200,7 +252,7 @@ export function buildMasterPromptForLyricStudio(
   const texturesKr = getTagLabels(patch.textures).join(', ') || '선명한 스튜디오 마스터';
 
   const masterPrompt = `당신은 최정상급 AI 음악(Suno/Udio) 프로듀서이자 보컬 디렉터입니다.
-아래 선택된 사운드 패치와 사용자가 직접 작성한 가사를 완벽하게 결합해 주세요.
+아래 선택된 사운드 테마와 사용자가 준비한 가사를 결합해 완성된 ${platform.toUpperCase()} 프롬프트를 만들어 주세요.
 
 - ${platformRuleText(platform)}
 - 선택된 장르: ${genresKr}
@@ -210,10 +262,10 @@ export function buildMasterPromptForLyricStudio(
 - 믹싱 & 질감: ${texturesKr}
 - 템포 / 조성 / 에너지: ${patch.bpm} BPM / ${patch.musicalKey} / Energy: ${patch.energy}
 - 추가 연출 지시: ${customDirective.trim() || '없음'}
-- 가사 처리 방식: ${
-    autoStructure
-      ? '사용자의 가사 원문 단어는 절대 바꾸지 말고, 각 구간에 가장 효과적인 [Intro], [Verse], [Pre-Chorus], [Chorus], [Bridge], [Outro] 및 보컬·악기 다이나믹 메타태그만 세심하게 배치해 주세요.'
-      : '사용자의 가사 원문을 그대로 유지하되 필요한 경우 [Intro]와 [Outro]만 최소한으로 추가해 주세요.'
+- 가사 메타태그 추가 여부: ${
+    includeMetaTags
+      ? '메타태그 포함 (ON) — 사용자의 가사 원문 단어는 유지하면서 각 구간에 효과적인 [Intro], [Verse], [Pre-Chorus], [Chorus], [Instrumental Interlude], [Bridge], [Outro] 및 보컬·악기 연출 대괄호 태그를 세심하게 배치해 주세요.'
+      : '메타태그 제외 (OFF) — 출력의 ===LYRICS=== 항목에는 [Intro], [Verse], [Chorus], [Outro] 같은 대괄호 메타태그를 절대 넣지 말고, 기존에 대괄호 태그가 있더라도 모두 제거하여 오직 순수 가사 텍스트만 빈 줄 문단 구분으로 출력해 주세요.'
   }
 
 [사용자 입력 가사]
@@ -224,7 +276,7 @@ ${OUTPUT_FORMAT_GUIDE}`;
 
   return {
     sourceTab: 'lyric-studio',
-    title: `가사 맞춤 트랙 — ${getTagLabels(patch.genres).join(' · ') || '커스텀'}`,
+    title: `Suno AI 최종 프롬프트 — ${getTagLabels(patch.genres).join(' · ') || '커스텀 테마'}`,
     platform,
     masterPrompt,
     fallbackMeta: {
@@ -278,7 +330,7 @@ export function parseWebAiResponse(
   }
 
   // 2) Try ===SECTION=== delimiter format
-  if (!stylePrompt && /===\s*STYLE\s*===/i.test(text)) {
+  if (!stylePrompt && /===\s*(?:STYLE|LYRICS|TITLE)\s*===/i.test(text)) {
     const extractBlock = (tag: string): string => {
       const regex = new RegExp(
         `===\\s*${tag}\\s*===\\s*([\\s\\S]*?)(?====\\s*[A-Z]+\\s*===|$)`,
@@ -343,6 +395,14 @@ export function parseWebAiResponse(
   // Extract BPM if present in style prompt
   const bpmMatch = stylePrompt.match(/(\d{2,3})\s*BPM/i);
   const parsedBpm = bpmMatch ? Number(bpmMatch[1]) : context.fallbackMeta.bpm;
+
+  // Enforce clean stage separation
+  if (context.sourceTab === 'lyrics') {
+    stylePrompt = '';
+    excludePrompt = '';
+  } else if (context.sourceTab === 'builder') {
+    lyrics = '';
+  }
 
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
