@@ -39,6 +39,10 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   const [copiedCmd, setCopiedCmd] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const isLocalHost =
+    typeof window === 'undefined' ||
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
   const selectedModel =
     models.find((m) => m.id === selectedModelId) ?? models[0];
 
@@ -176,7 +180,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
           <div className="model-group">
             <div className="model-group-label">
               <span>Antigravity 구독 모델 (API 키 없음)</span>
-              {agyStatus.installed && agyStatus.loggedIn ? (
+              {!isLocalHost ? (
+                <span className="status-tag need">로컬 PC 전용</span>
+              ) : agyStatus.installed && agyStatus.loggedIn ? (
                 <span className="status-tag ready">agy 연결됨</span>
               ) : agyStatus.installed ? (
                 <span className="status-tag need">agy login 필요</span>
@@ -214,12 +220,14 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 <div className="agy-setup-head">
                   <Terminal size={13} />
                   <span>
-                    {agyStatus.installed
-                      ? 'PowerShell에서 agy login 실행 후 [상태 확인] 클릭'
-                      : 'PowerShell에 아래 1줄 설치 + agy login 후 바로 사용 가능'}
+                    {!isLocalHost
+                      ? '원격 웹에서는 로컬 즉시 생성·구독 웹 AI 브릿지·Gemini API를 사용하세요 (Helium/Neon은 내 PC 실행 시 지원)'
+                      : agyStatus.installed
+                        ? 'PowerShell에서 agy login 실행 후 [상태 확인] 클릭'
+                        : 'PowerShell에 아래 1줄 설치 + agy login 후 바로 사용 가능'}
                   </span>
                 </div>
-                {!agyStatus.installed && (
+                {isLocalHost && !agyStatus.installed && (
                   <div className="agy-cmd-row">
                     <code>{AGY_INSTALL_CMD}</code>
                     <button

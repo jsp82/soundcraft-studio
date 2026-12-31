@@ -121,6 +121,12 @@ export function buildAvailableModelList(agyStatus: AgyStatus): ModelOption[] {
 }
 
 export async function fetchAgyStatus(): Promise<AgyStatus> {
+  if (
+    typeof window !== 'undefined' &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname)
+  ) {
+    return { checked: true, installed: false, loggedIn: false, version: null, models: [] };
+  }
   try {
     const res = await fetch('/api/agy/status');
     if (!res.ok) {

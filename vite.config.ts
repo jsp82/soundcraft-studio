@@ -224,10 +224,11 @@ function localAgyBridgePlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? '/soundcraft-studio/' : '/',
   plugins: [react(), localAgyBridgePlugin()],
   server: {
     port: 5173,
     open: false,
   },
-});
+}));
