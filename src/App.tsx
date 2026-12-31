@@ -6,6 +6,7 @@ import {
   FileAudio,
   FileText,
   MessageSquareText,
+  RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
 import { LyricGeneratorPanel } from './components/LyricGeneratorPanel';
@@ -84,6 +85,7 @@ export default function App() {
   const [customLyrics, setCustomLyrics] = useState('');
   const [finalStyleOverride, setFinalStyleOverride] = useState('');
   const [finalExcludeOverride, setFinalExcludeOverride] = useState('');
+  const [resetVersion, setResetVersion] = useState(0);
 
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
@@ -442,6 +444,20 @@ export default function App() {
     setWebAiContext(buildMasterPromptForPatch(studioPatch, platform, customNote));
   };
 
+  // Full workspace reset (preserves API key, selected model, and history)
+  const handleResetAll = () => {
+    setStudioPatch(DEFAULT_PATCH);
+    setCustomLyrics('');
+    setFinalStyleOverride('');
+    setFinalExcludeOverride('');
+    setResult(null);
+    setError(null);
+    setWebAiContext(null);
+    setResetVersion((v) => v + 1);
+    setActiveTab('lyrics');
+    showToast('모든 입력과 결과를 초기 상태로 리셋했습니다');
+  };
+
   // Pipeline Bridge: Step 1 -> Step 2 (Theme Builder)
   const handleProceedToBuilder = (lyrics: string) => {
     if (lyrics.trim()) setCustomLyrics(lyrics);
@@ -519,6 +535,15 @@ export default function App() {
           </nav>
 
           <div className="engine-controls">
+            <button
+              type="button"
+              className="engine-pill reset-pill-btn"
+              onClick={handleResetAll}
+              title="현재 작업 중인 가사·테마·결과를 초기 상태로 리셋합니다"
+            >
+              <RotateCcw size={14} />
+              <span>리셋</span>
+            </button>
             <ModelSelector
               models={availableModels}
               selectedModelId={selectedModel.id}
@@ -538,6 +563,7 @@ export default function App() {
         <div>
           {activeTab === 'lyrics' && (
             <LyricGeneratorPanel
+              key={`lyrics-${resetVersion}`}
               onGenerate={handleGenerateLyrics}
               onSendToWebAi={handleWebAiLyrics}
               onGoToThemeBuilder={() => setActiveTab('builder')}
@@ -548,6 +574,7 @@ export default function App() {
 
           {activeTab === 'vibe' && (
             <VibePromptPanel
+              key={`vibe-${resetVersion}`}
               onGenerate={handleGenerateVibe}
               onSendToWebAi={handleWebAiVibe}
               isLoading={isLoading}
@@ -556,6 +583,7 @@ export default function App() {
 
           {activeTab === 'builder' && (
             <PatchBuilderPanel
+              key={`builder-${resetVersion}`}
               patch={studioPatch}
               onChangePatch={handlePatchChange}
               onGenerate={handleGeneratePatch}

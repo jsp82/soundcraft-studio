@@ -276,6 +276,18 @@ select:focus-visible {
   border-color: var(--border-strong);
 }
 
+.reset-pill-btn {
+  padding: 0 12px;
+  gap: 6px;
+  color: var(--ink-secondary);
+}
+
+.reset-pill-btn:hover {
+  color: var(--accent-signal);
+  border-color: var(--accent-signal);
+  background: var(--accent-signal-soft);
+}
+
 .engine-dot {
   width: 8px;
   height: 8px;
