@@ -1,6 +1,7 @@
 import {
   CatalogTag,
   CustomSongSection,
+  HitFormulaOption,
   LyricStyleOption,
   SongStructurePreset,
   StudioPatch,
@@ -683,6 +684,76 @@ export const STRUCTURE_PRESET_METAS: StructurePresetMeta[] = [
       { uid: 'hook-7', kind: 'final-chorus', name: 'Final Hook', tag: '[Final Hook - Evolved Variation Hook]', includeLyrics: true, lineCount: 4, barCount: 8, role: '1·2차 훅과 다른 새로운 변주 가사로 강렬한 피날레를 장식합니다.', energy: 5, accent: true },
       { uid: 'hook-8', kind: 'outro', name: 'Outro', tag: '[Outro]', includeLyrics: true, lineCount: 2, barCount: 4, role: '비트 여운과 짧은 애드리브로 깔끔하게 끝냅니다.', energy: 2 },
     ],
+  },
+];
+
+export const AI_CLICHE_BLACKLIST_KR = [
+  '어둠을 뚫고',
+  '찬란한 내일',
+  '밤하늘의 별빛',
+  '부서진 조각',
+  '영원한 빛',
+  '차가운 바람 속',
+  '운명의 장난',
+  '심장이 미친 듯이 뛰어',
+  '끝없는 어둠 속',
+  '빛나는 별처럼',
+];
+
+export const HIT_FORMULA_OPTIONS: HitFormulaOption[] = [
+  {
+    id: 'kpop-easylistening',
+    label: 'K-POP 이지리스닝 훅 공식',
+    summary: '8~12음절의 짧고 쫀득한 호흡 + 귀에 박히는 영어 포인트 훅 + 중독적 리듬 반복',
+    blueprintPrompt:
+      'Modern easy-listening K-POP hit songwriting formula: keep lines crisp (8-12 syllables), weave natural short English earworm phrases into the chorus hook, avoid overly dramatic clichés, prioritize effortless singable rhythm and everyday witty phrasing.',
+    recommendedStyles: ['witty-trendy', 'minimal-hook'],
+    recommendedTechniques: ['english-hook', 'chant-hook', 'short-breath'],
+  },
+  {
+    id: 'k-ballad-narrative',
+    label: '한국 정통 감성 발라드 공식',
+    summary: '구체적 일상 장면으로 담담히 시작 → 절제된 1절 → 2절 호소력 → 파이널 감정 폭발과 여운',
+    blueprintPrompt:
+      'Chart-topping Korean emotional ballad formula: open Verse 1 with one vivid concrete everyday scene (place, object, or season), hold back emotion in Verse 1, lift yearning in Pre-Chorus, open the heart in Chorus, deepen the confession in Verse 2, and transform the Final Chorus into an unforgettable emotional peak.',
+    recommendedStyles: ['storytelling', 'conversational'],
+    recommendedTechniques: ['time-place', 'gradual-climax', 'bookend-arc'],
+  },
+  {
+    id: 'youth-band-anthem',
+    label: '청춘 밴드·페스티벌 공식',
+    summary: '시원한 바람·빛·달리기 이미지 + 벅차오르는 떼창 후렴 + 청춘의 솔직한 외침',
+    blueprintPrompt:
+      'Korean youth rock band anthem formula: combine bright open-air imagery (wind, twilight sky, running footsteps) with honest vulnerability in verses, leading into a soaring, sing-along anthemic chorus with wide vowels easy to belt at live festivals.',
+    recommendedStyles: ['direct', 'cinematic-visual'],
+    recommendedTechniques: ['call-response', 'metaphor-nature', 'gradual-climax'],
+  },
+  {
+    id: 'hiphop-punchline',
+    label: '정통 힙합 라임·펀치라인 공식',
+    summary: '2~3음절 각운·내부 라임 배치 + 4마디마다 펀치라인 반전 + 리듬감 있는 훅',
+    blueprintPrompt:
+      'Authentic Korean hip-hop & boom bap songwriting formula: craft tight multi-syllable internal and end rhymes that match natural Korean pronunciation, place a sharp punchline or witty twist every 2-4 bars, and contrast dense verses with a clean high-impact hook.',
+    recommendedStyles: ['fierce-swagger', 'raw-confession'],
+    recommendedTechniques: ['rhyme-heavy', 'punchline', 'adlib-backing'],
+  },
+  {
+    id: 'dawn-rnb-lofi',
+    label: '새벽 R&B · 로파이 무드 공식',
+    summary: '여백 있는 호흡 + 온도·촉감·공간 디테일 + 속삭이듯 감기는 감각적 후렴',
+    blueprintPrompt:
+      'Late-night alternative R&B & lo-fi songwriting formula: emphasize tactile sensory details (temperature, dim light, soft breath, quiet room), leave breathing space between phrases, and write silky intimate lines that glide smoothly over groove.',
+    recommendedStyles: ['poetic', 'dreamy-abstract'],
+    recommendedTechniques: ['sensory-detail', 'short-breath', 'adlib-backing'],
+  },
+  {
+    id: 'indie-everyday',
+    label: '한국 인디 일상 공감 공식',
+    summary: '과장 없는 소소한 생활 어휘 + 옆에서 말하는 듯한 구어체 + 담백한 여운',
+    blueprintPrompt:
+      'Beloved Korean indie folk/pop songwriting formula: avoid grand abstract words; write using grounded everyday objects (convenience store, bus window, lukewarm coffee, laundry, sunset walk) in a warm conversational voice that feels like a handwritten diary.',
+    recommendedStyles: ['warm-folk', 'diary-monologue'],
+    recommendedTechniques: ['time-place', 'dialogue-quote', 'bookend-arc'],
   },
 ];
 

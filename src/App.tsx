@@ -36,6 +36,7 @@ import {
   generateFromVibe,
   generateLocalLyrics,
 } from './engine/localGenerator';
+import { analyzeLyricStyleDna } from './engine/lyricDnaAnalyzer';
 import {
   WebAiDraftContext,
   buildMasterPromptForLyricStudio,
@@ -49,6 +50,7 @@ import {
   MenuTab,
   ModelOption,
   PromptResult,
+  SavedLyricNote,
   StudioPatch,
   TargetPlatform,
 } from './types/music';
@@ -56,6 +58,7 @@ import {
 const STORAGE_API_KEY = 'soundcraft.geminiApiKey';
 const STORAGE_HISTORY = 'soundcraft.history';
 const STORAGE_SELECTED_MODEL = 'soundcraft.selectedModelId';
+const STORAGE_LYRIC_NOTES = 'soundcraft.lyricNotes';
 
 const PIPELINE_CHANNELS: Array<{
   id: MenuTab;
@@ -122,6 +125,14 @@ export default function App() {
       return [];
     }
   });
+  const [savedNotes, setSavedNotes] = useState<SavedLyricNote[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_LYRIC_NOTES);
+      return saved ? (JSON.parse(saved) as SavedLyricNote[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -173,6 +184,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [history]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_LYRIC_NOTES, JSON.stringify(savedNotes.slice(0, 30)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedNotes]);
 
   useEffect(() => {
     try {
@@ -444,7 +463,40 @@ export default function App() {
     setWebAiContext(buildMasterPromptForPatch(studioPatch, platform, customNote));
   };
 
-  // Full workspace reset (preserves API key, selected model, and history)
+  const handleSaveLyricNote = useCallback(
+    (title: string, lyrics: string) => {
+      const cleanedLyrics = lyrics.trim();
+      if (!cleanedLyrics) return;
+      const dna = analyzeLyricStyleDna(cleanedLyrics);
+      const dnaSummary = dna
+        ? `평균 ${dna.avgSyllables}음절 · ${dna.endingStyle}`
+        : `${cleanedLyrics.split('\n').filter(Boolean).length}줄 노트`;
+
+      const newNote: SavedLyricNote = {
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: title.trim() || '저장된 작사 노트',
+        lyrics: cleanedLyrics,
+        dnaSummary,
+        savedAt: new Date().toLocaleDateString('ko-KR', {
+          month: 'short',
+          day: 'numeric',
+        }),
+      };
+      setSavedNotes((prev) => [newNote, ...prev].slice(0, 30));
+      showToast(`내 작사 노트에 저장했습니다 ("${newNote.title}")`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteLyricNote = useCallback(
+    (id: string) => {
+      setSavedNotes((prev) => prev.filter((n) => n.id !== id));
+      showToast('작사 노트를 삭제했습니다');
+    },
+    [showToast],
+  );
+
+  // Full workspace reset (preserves API key, selected model, saved notes, and history)
   const handleResetAll = () => {
     setStudioPatch(DEFAULT_PATCH);
     setCustomLyrics('');
@@ -568,6 +620,9 @@ export default function App() {
               onSendToWebAi={handleWebAiLyrics}
               onGoToThemeBuilder={() => setActiveTab('builder')}
               currentBpm={studioPatch.bpm}
+              savedNotes={savedNotes}
+              onSaveNote={handleSaveLyricNote}
+              onDeleteNote={handleDeleteLyricNote}
               isLoading={isLoading}
             />
           )}
@@ -629,6 +684,7 @@ export default function App() {
               showToast('생성 기록을 모두 비웠습니다');
             }}
             onUpdateResultLyrics={handleUpdateResultLyrics}
+            onSaveToNotes={handleSaveLyricNote}
             onProceedToBuilder={handleProceedToBuilder}
             onProceedToSunoPrompt={handleProceedToSunoPrompt}
             onApplyPatchToBuilder={handleApplyPatchToBuilder}

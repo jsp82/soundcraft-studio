@@ -1,5 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import {
+  AI_CLICHE_BLACKLIST_KR,
+  HIT_FORMULA_OPTIONS,
   LYRIC_STYLE_OPTIONS,
   LYRIC_TECHNIQUE_OPTIONS,
   getTagById,
@@ -172,7 +174,23 @@ export async function generateLyricsWithGemini(
     '5m': 'Extended ~5 minutes long-form track with spacious build-up',
   };
 
-  const prompt = `Task: Write original, singable song lyrics only.
+  const hitFormula = req.hitFormulaId
+    ? HIT_FORMULA_OPTIONS.find((f) => f.id === req.hitFormulaId)
+    : undefined;
+  const clicheRule = req.avoidCliches
+    ? `- AVOID AI CLICHÉS strictly (never use: ${AI_CLICHE_BLACKLIST_KR.join(', ')}, "shadows fade", "rise from the ashes", "neon lights"); prefer grounded everyday Korean imagery and natural singable rhythm.`
+    : '';
+  const dnaRule = req.referenceDna
+    ? `\n${req.referenceDna.promptDirective}`
+    : '';
+  const notesRule =
+    req.selectedNotes && req.selectedNotes.length > 0
+      ? `\n- User's saved personal lyric style notes (absorb voice/rhythm ONLY, never copy lines):\n${req.selectedNotes
+          .map((n) => `  * ${n.title} (${n.dnaSummary}): ${n.lyrics.slice(0, 260)}`)
+          .join('\n')}`
+      : '';
+
+  const prompt = `Task: Write original, chart-quality singable song lyrics only.
 - Topic (${req.topicMode === 'long' ? 'detailed story' : 'concise topic'}): ${req.topic}
 - Extra keywords/motifs to weave in: ${req.extraKeywords || 'None'}
 - Target song length: ${lengthGuideMap[req.targetLength]}
@@ -180,9 +198,11 @@ export async function generateLyricsWithGemini(
 - Lyric writing style(s): ${writingStylesDesc || 'Natural expression matching the topic'}
 - Lyric techniques: ${techniquesDesc || 'Natural imagery and rhythm'}
 - Perspective: ${req.perspective} | Speech tone: ${req.speechTone}
+${hitFormula ? `- Hit songwriting formula: ${hitFormula.label} — ${hitFormula.blueprintPrompt}` : ''}
+${clicheRule}${dnaRule}${notesRule}
 - Exact section structure (follow strictly including Intro lyrics toggle, exact line counts, and bar counts):
 ${customSectionSpec}
-- IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s). Do NOT write lyric lines for any section marked "Instrumental ONLY".`;
+- IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s). Do NOT write lyric lines for any section marked "Instrumental ONLY". Never copy phrases from any reference lyrics.`;
 
   const payload = await callGemini(apiKey, modelId, prompt);
   return buildResult(

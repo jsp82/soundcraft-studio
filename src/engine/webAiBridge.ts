@@ -1,4 +1,6 @@
 import {
+  AI_CLICHE_BLACKLIST_KR,
+  HIT_FORMULA_OPTIONS,
   LYRIC_STYLE_OPTIONS,
   LYRIC_TECHNIQUE_OPTIONS,
   getTagById,
@@ -110,8 +112,34 @@ export function buildMasterPromptForLyrics(
     '5m': '약 5분 내외 (깊은 빌드업과 확장된 벌스·간주의 롱 버전)',
   };
 
+  const hitFormula = req.hitFormulaId
+    ? HIT_FORMULA_OPTIONS.find((f) => f.id === req.hitFormulaId)
+    : undefined;
+
+  const clicheGuardBlock = req.avoidCliches
+    ? `\n[AI 클리셰 금지 규칙 — 실제 대중가요 퀄리티 확보]\n- 다음처럼 AI 티가 나는 상투적 표현은 절대 사용하지 마세요: ${AI_CLICHE_BLACKLIST_KR.join(', ')}, "rise from the ashes", "shadows fade", "neon lights glow"\n- 대신 실제 사람이 부르기 자연스러운 구어체·구체적 생활 사물·발음이 매끄러운 음절 리듬으로 써 주세요.`
+    : '';
+
+  const hitFormulaBlock = hitFormula
+    ? `\n[적용할 히트곡 작사 공식: ${hitFormula.label}]\n- 핵심 공식: ${hitFormula.summary}\n- 프로듀싱 가이드: ${hitFormula.blueprintPrompt}`
+    : '';
+
+  const dnaBlock = req.referenceDna
+    ? `\n${req.referenceDna.promptDirective}`
+    : '';
+
+  const savedNotesBlock =
+    req.selectedNotes && req.selectedNotes.length > 0
+      ? `\n[사용자 '내 작사 노트' 취향 레퍼런스 (${req.selectedNotes.length}건) — 문장은 복제하지 말고 선호 어조·리듬·단어 감각만 참고]\n${req.selectedNotes
+          .map(
+            (n, i) =>
+              `(${i + 1}) "${n.title}" [${n.dnaSummary}]\n${n.lyrics.slice(0, 360)}`,
+          )
+          .join('\n\n')}`
+      : '';
+
   const masterPrompt = `당신은 최정상급 K-POP·글로벌 작사가입니다.
-아래 요청과 세부 곡 구성(목표 길이·섹션 순서·인트로 가사 여부·줄 수·마디 수)을 정확히 지켜 완성도 높은 가사만 작성해 주세요. (Style Prompt는 다음 단계에서 작성하므로 생략해도 됩니다.)
+아래 요청과 세부 곡 구성(목표 길이·섹션 순서·인트로 가사 여부·줄 수·마디 수)을 정확히 지켜 실제 차트 음원처럼 자연스럽고 완성도 높은 가사만 작성해 주세요. (Style Prompt는 다음 단계에서 작성하므로 생략해도 됩니다.)
 
 - 가사 주제 (${req.topicMode === 'long' ? '상세 스토리/사연' : '핵심 주제'}):
 """
@@ -122,7 +150,7 @@ ${req.topic || '밤하늘 아래의 작은 위로'}
 - 가사 언어: ${langLabel}
 - 표현 문체: ${writingStyleLines.length > 0 ? writingStyleLines.join(' + ') : '주제에 가장 자연스러운 문체'}
 - 세부 작사 기법: ${techniqueLines.length > 0 ? techniqueLines.join(' + ') : '자연스러운 리듬과 이미지 활용'}
-- 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}
+- 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}${hitFormulaBlock}${clicheGuardBlock}${dnaBlock}${savedNotesBlock}
 
 [사용자 지정 곡 세부 구성 — 순서, 인트로 가사 여부, 줄 수, 마디 수를 반드시 준수]
 ${sectionBlueprintLines}
@@ -131,6 +159,7 @@ ${sectionBlueprintLines}
   1) 위 섹션 순서와 각 섹션의 [가사 포함/연주 전용], [줄 수], [마디 수]를 엄격히 지켜주세요.
   2) '연주 전용'으로 표시된 섹션(예: Intro 또는 Interlude)에는 가사 줄을 넣지 말고 대괄호 메타태그만 작성하세요. 반대로 Intro가 '가사 포함'이면 지정된 줄 수만큼 인트로 가사를 작성하세요.
   3) 마지막 코러스(Final Chorus / Final Hook)는 앞선 1·2번째 코러스 가사와 똑같이 반복하지 말고, 핵심 정서만 이어가며 문장과 표현을 새롭게 발전·변주해 주세요.
+  4) 레퍼런스 가사나 노트의 기존 구절을 절대 그대로 베끼지 말고, 100% 새롭고 독창적인 가사로 작성해 주세요.
 
 [출력 형식 규칙 — 반드시 아래 구분자를 사용해 가사만 답변해 주세요]
 ===TITLE===

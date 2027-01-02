@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  BookmarkPlus,
   Check,
   Copy,
   History,
@@ -24,6 +25,7 @@ interface OutputMonitorProps {
   onSelectHistory: (item: PromptResult) => void;
   onClearHistory: () => void;
   onUpdateResultLyrics: (nextLyrics: string) => void;
+  onSaveToNotes: (title: string, lyrics: string) => void;
   onProceedToBuilder: (lyrics: string) => void;
   onProceedToSunoPrompt: (lyrics?: string) => void;
   onApplyPatchToBuilder: (patch: StudioPatch) => void;
@@ -40,6 +42,7 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
   onSelectHistory,
   onClearHistory,
   onUpdateResultLyrics,
+  onSaveToNotes,
   onProceedToBuilder,
   onProceedToSunoPrompt,
   onApplyPatchToBuilder,
@@ -236,6 +239,15 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
                           원본 복원
                         </button>
                       )}
+                    <button
+                      type="button"
+                      className="copy-mini-btn"
+                      onClick={() => onSaveToNotes(result.title, result.lyrics)}
+                      title="이 가사를 내 작사 레퍼런스 노트에 저장"
+                    >
+                      <BookmarkPlus size={12} />
+                      노트 저장
+                    </button>
                     <button
                       type="button"
                       className={`copy-mini-btn ${isEditingLyrics ? 'editing-active' : ''}`}

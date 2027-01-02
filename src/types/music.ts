@@ -88,6 +88,34 @@ export interface LyricStyleOption {
   hint: string;
 }
 
+export interface HitFormulaOption {
+  id: string;
+  label: string;
+  summary: string;
+  blueprintPrompt: string;
+  recommendedStyles: string[];
+  recommendedTechniques: string[];
+}
+
+export interface LyricDnaReport {
+  lineCount: number;
+  avgSyllables: number;
+  breathFeel: string;
+  englishRatio: number;
+  endingStyle: string;
+  repetitionLabel: string;
+  hasQuestions: boolean;
+  promptDirective: string;
+}
+
+export interface SavedLyricNote {
+  id: string;
+  title: string;
+  lyrics: string;
+  dnaSummary: string;
+  savedAt: string;
+}
+
 export interface LyricRequest {
   topic: string;
   topicMode: 'short' | 'long';
@@ -100,6 +128,11 @@ export interface LyricRequest {
   lyricTechniques: string[];
   perspective: LyricPerspective;
   speechTone: LyricSpeechTone;
+  hitFormulaId?: string;
+  avoidCliches: boolean;
+  referenceLyrics?: string;
+  referenceDna?: LyricDnaReport | null;
+  selectedNotes?: SavedLyricNote[];
   moodNote?: string;
   extraKeywords: string;
 }

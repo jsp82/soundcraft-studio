@@ -1,5 +1,7 @@
 import {
+  AI_CLICHE_BLACKLIST_KR,
   GENRE_TAGS,
+  HIT_FORMULA_OPTIONS,
   LYRIC_STYLE_OPTIONS,
   LYRIC_TECHNIQUE_OPTIONS,
   STRUCTURE_PRESET_METAS,
@@ -577,6 +579,11 @@ export function generateLocalLyrics(
 
   const isPolite = req.speechTone === 'polite';
   const endVerb = (casual: string, polite: string) => (isPolite ? polite : casual);
+  const hitFormula = req.hitFormulaId
+    ? HIT_FORMULA_OPTIONS.find((f) => f.id === req.hitFormulaId)
+    : undefined;
+  const refDna = req.referenceDna ?? null;
+  const shortBreathDna = Boolean(refDna && refDna.avgSyllables <= 10.5);
 
   let verse1Lines = useKo
     ? pickTemplate(profile.koVerseTemplates)(topic, kw, moodNote)
@@ -636,12 +643,26 @@ export function generateLocalLyrics(
       ];
     }
 
-    if (hasStyle('minimal-hook') || hasTech('chant-hook')) {
+    if (hasStyle('minimal-hook') || hasTech('chant-hook') || shortBreathDna) {
       hookLines = [
         `${topic}, 지금 이 순간 그대로`,
         `${kw || '작은 빛'}만 남기고 다 비워내`,
         `Stay right here, 서두르지 ${endVerb('마', '마요')}`,
         `${topic}, 천천히 번져가`,
+      ];
+    } else if (hitFormula?.id === 'kpop-easylistening') {
+      hookLines = [
+        `Step into ${topic}, 가볍게 리듬을 타`,
+        `${kw || '반짝이는 순간'}이 지금 막 시작되잖아`,
+        `No more waiting, 기분 좋은 이 떨림`,
+        `오늘 밤은 그냥 우리 느낌대로 가`,
+      ];
+    } else if (hitFormula?.id === 'indie-everyday') {
+      hookLines = [
+        `편의점 불빛 아래 잠시 멈춰 서서`,
+        `${topic} 얘기를 아무렇지 않게 꺼내${endVerb('봐', '봐요')}`,
+        `${kw || '식은 캔커피'} 하나에도 웃음이 번지던 날`,
+        `별것 아닌 하루가 사실 제일 그리웠나 ${endVerb('봐', '봐요')}`,
       ];
     } else if (hasStyle('direct')) {
       hookLines = [
@@ -895,7 +916,7 @@ export function generateLocalLyrics(
     },
     productionNotes: [
       `목표 길이(${lengthLabelMap[req.targetLength]})와 커스텀 곡 구성(${activeSections.length}개 섹션 · 총 ${totalBars}마디${introSection ? ` · 인트로 ${introSection.includeLyrics ? `가사 ${introSection.lineCount}줄 포함` : '연주 전용'}` : ''})에 맞춰 가사만 생성했습니다.`,
-      `선택한 작사 방식(${selectedStyleLabels.length > 0 ? selectedStyleLabels.join(', ') : '기본 문체'})을 반영했습니다. 우측에서 가사를 다듬은 뒤 [2. 테마 빌더]로 이동하세요.`,
+      `${hitFormula ? `히트곡 공식(${hitFormula.label}) · ` : ''}${refDna ? `레퍼런스 DNA(평균 ${refDna.avgSyllables}음절, ${refDna.endingStyle}) · ` : ''}${req.selectedNotes && req.selectedNotes.length > 0 ? `내 작사 노트 ${req.selectedNotes.length}건 · ` : ''}${req.avoidCliches ? `AI 클리셰(${AI_CLICHE_BLACKLIST_KR.length}종) 차단 ON` : '기본 어휘'}을 반영했습니다.`,
     ],
     extractedPatch: currentPatch,
     createdAt: nowLabel(),

@@ -3,13 +3,17 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  BookmarkCheck,
+  BookmarkPlus,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Clock,
+  Dna,
   ExternalLink,
   Feather,
   FileText,
+  Flame,
   GripVertical,
   Layers,
   ListMusic,
@@ -17,21 +21,25 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
+  HIT_FORMULA_OPTIONS,
   LYRIC_STYLE_OPTIONS,
   LYRIC_TECHNIQUE_OPTIONS,
   STRUCTURE_PRESET_METAS,
 } from '../data/musicCatalog';
+import { analyzeLyricStyleDna } from '../engine/lyricDnaAnalyzer';
 import {
   CustomSongSection,
   LyricLanguage,
   LyricPerspective,
   LyricRequest,
   LyricSpeechTone,
+  SavedLyricNote,
   SectionKind,
   SongLengthPreset,
   SongStructurePreset,
@@ -42,6 +50,9 @@ interface LyricGeneratorPanelProps {
   onSendToWebAi: (req: LyricRequest) => void;
   onGoToThemeBuilder: () => void;
   currentBpm: number;
+  savedNotes: SavedLyricNote[];
+  onSaveNote: (title: string, lyrics: string) => void;
+  onDeleteNote: (id: string) => void;
   isLoading: boolean;
 }
 
@@ -267,6 +278,9 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   onSendToWebAi,
   onGoToThemeBuilder,
   currentBpm,
+  savedNotes,
+  onSaveNote,
+  onDeleteNote,
   isLoading,
 }) => {
   const [topicMode, setTopicMode] = useState<'short' | 'long'>('short');
@@ -282,8 +296,57 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   const [perspective, setPerspective] = useState<LyricPerspective>('first-to-you');
   const [speechTone, setSpeechTone] = useState<LyricSpeechTone>('casual');
   const [extraKeywords, setExtraKeywords] = useState('가로등, 우산, 커피');
+
+  // Hit formula, AI cliché guard, Reference Lyric DNA & Personal Lyric Notes
+  const [hitFormulaId, setHitFormulaId] = useState<string>('');
+  const [avoidCliches, setAvoidCliches] = useState<boolean>(true);
+  const [referenceLyrics, setReferenceLyrics] = useState<string>('');
+  const [showRefDnaBox, setShowRefDnaBox] = useState<boolean>(false);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+  const [newNoteTitle, setNewNoteTitle] = useState<string>('');
+  const [newNoteBody, setNewNoteBody] = useState<string>('');
+  const [showAddNoteForm, setShowAddNoteForm] = useState<boolean>(false);
+
   const [showStructureEditor, setShowStructureEditor] = useState(true);
   const [seed, setSeed] = useState(0);
+
+  const referenceDna = useMemo(
+    () => analyzeLyricStyleDna(referenceLyrics),
+    [referenceLyrics],
+  );
+
+  const selectedNotes = useMemo(
+    () => savedNotes.filter((n) => selectedNoteIds.includes(n.id)),
+    [savedNotes, selectedNoteIds],
+  );
+
+  const handleToggleHitFormula = (id: string) => {
+    if (hitFormulaId === id) {
+      setHitFormulaId('');
+      return;
+    }
+    setHitFormulaId(id);
+    const found = HIT_FORMULA_OPTIONS.find((f) => f.id === id);
+    if (found) {
+      setWritingStyles(found.recommendedStyles);
+      setLyricTechniques(found.recommendedTechniques);
+    }
+  };
+
+  const toggleNoteSelection = (id: string) => {
+    setSelectedNoteIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      return prev.length >= 2 ? [...prev.slice(1), id] : [...prev, id];
+    });
+  };
+
+  const handleAddManualNote = () => {
+    if (!newNoteBody.trim()) return;
+    onSaveNote(newNoteTitle.trim() || '직접 추가한 레퍼런스 노트', newNoteBody);
+    setNewNoteTitle('');
+    setNewNoteBody('');
+    setShowAddNoteForm(false);
+  };
 
   // Drag-and-drop state for section reordering
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
@@ -473,6 +536,11 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
     lyricTechniques,
     perspective,
     speechTone,
+    hitFormulaId: hitFormulaId || undefined,
+    avoidCliches,
+    referenceLyrics: referenceLyrics.trim() || undefined,
+    referenceDna,
+    selectedNotes,
     extraKeywords,
   });
 
@@ -589,6 +657,214 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
           onChange={(e) => setExtraKeywords(e.target.value)}
           placeholder="예: 가로등, 우산, 커피, 새벽 공기"
         />
+      </div>
+
+      {/* Hit Song Formula + AI Cliché Filter + Reference DNA + Personal Notes Deck */}
+      <div className="dna-studio-deck">
+        {/* 2. Hit Song Formula Presets & AI Cliché Filter */}
+        <div className="field-group">
+          <div className="field-label-row">
+            <span className="field-label">
+              <Flame size={15} />
+              히트곡 작사 공식 프리셋 (선택)
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={avoidCliches}
+              className={`toggle-btn compact ${avoidCliches ? 'on' : ''}`}
+              onClick={() => setAvoidCliches((v) => !v)}
+              title="'어둠을 뚫고', '찬란한 내일' 같은 상투적 AI 표현을 자동 차단합니다"
+            >
+              <ShieldCheck size={13} />
+              {avoidCliches ? 'AI 클리셰 차단 ON' : 'AI 클리셰 차단 OFF'}
+            </button>
+          </div>
+          <div className="formula-grid">
+            {HIT_FORMULA_OPTIONS.map((formula) => {
+              const active = hitFormulaId === formula.id;
+              return (
+                <button
+                  key={formula.id}
+                  type="button"
+                  aria-pressed={active}
+                  className={`formula-card ${active ? 'active' : ''}`}
+                  onClick={() => handleToggleHitFormula(formula.id)}
+                >
+                  <span className="formula-title">{formula.label}</span>
+                  <span className="formula-summary">{formula.summary}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 1. Reference Lyric Style DNA Analyzer */}
+        <div className="dna-sub-box">
+          <div className="field-label-row">
+            <span className="field-label">
+              <Dna size={15} />
+              레퍼런스 가사 '스타일 DNA' 분석기
+              {referenceDna && (
+                <span className="channel-badge">DNA 추출 완료</span>
+              )}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
+              onClick={() => setShowRefDnaBox((v) => !v)}
+            >
+              {showRefDnaBox ? '접기' : '좋아하는 가사 분석하기'}
+              {showRefDnaBox ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          </div>
+
+          {showRefDnaBox && (
+            <div className="field-group" style={{ marginTop: 6 }}>
+              <textarea
+                className="studio-textarea"
+                style={{ minHeight: 105, fontSize: 13 }}
+                value={referenceLyrics}
+                onChange={(e) => setReferenceLyrics(e.target.value)}
+                placeholder="좋아하는 노래 가사(1절~후렴 정도)를 붙여넣으세요. 원문 문장은 절대 복사하지 않고, 한 줄 음절 호흡·종결 어미·영어 비율·훅 반복 리듬 DNA만 추출해 새 곡에 적용합니다."
+              />
+
+              {referenceDna ? (
+                <div className="dna-result-strip">
+                  <div className="dna-metrics">
+                    <span className="dna-metric-pill">
+                      평균 {referenceDna.avgSyllables}음절/줄
+                    </span>
+                    <span className="dna-metric-pill">{referenceDna.breathFeel}</span>
+                    <span className="dna-metric-pill">{referenceDna.endingStyle}</span>
+                    <span className="dna-metric-pill">
+                      영어 비중 {referenceDna.englishRatio}%
+                    </span>
+                    <span className="dna-metric-pill">{referenceDna.repetitionLabel}</span>
+                  </div>
+                  <div className="dna-actions-row">
+                    <span className="field-hint">
+                      저작권 안전: 원문 구절 복제 없이 위 리듬·어미 DNA만 모델에 전달됩니다.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      style={{ minHeight: 28, fontSize: 12 }}
+                      onClick={() =>
+                        onSaveNote(
+                          `레퍼런스 DNA (${referenceDna.avgSyllables}음절)`,
+                          referenceLyrics,
+                        )
+                      }
+                    >
+                      <BookmarkPlus size={13} />
+                      내 작사 노트에 저장
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <span className="field-hint">
+                  2줄 이상 붙여넣으면 음절 호흡·어미·훅 리듬 DNA가 자동 분석됩니다.
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. Personal Saved Lyric Reference Notes */}
+        <div className="dna-sub-box">
+          <div className="field-label-row">
+            <span className="field-label">
+              <BookmarkCheck size={15} />
+              내 작사 레퍼런스 노트 ({savedNotes.length}건 · 최대 2개 참고 선택)
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
+              onClick={() => setShowAddNoteForm((v) => !v)}
+            >
+              <Plus size={13} />
+              {showAddNoteForm ? '닫기' : '직접 추가'}
+            </button>
+          </div>
+
+          {showAddNoteForm && (
+            <div className="note-add-form">
+              <input
+                type="text"
+                className="studio-input"
+                value={newNoteTitle}
+                onChange={(e) => setNewNoteTitle(e.target.value)}
+                placeholder="노트 제목 (예: 내가 좋아하는 새벽 감성 톤)"
+              />
+              <textarea
+                className="studio-textarea"
+                style={{ minHeight: 86, fontSize: 13 }}
+                value={newNoteBody}
+                onChange={(e) => setNewNoteBody(e.target.value)}
+                placeholder="기억해 두고 싶은 내 가사나 선호하는 표현 예시를 적어두세요."
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ minHeight: 34, fontSize: 12.5 }}
+                  disabled={!newNoteBody.trim()}
+                  onClick={handleAddManualNote}
+                >
+                  <BookmarkPlus size={13} />
+                  노트 저장
+                </button>
+              </div>
+            </div>
+          )}
+
+          {savedNotes.length > 0 ? (
+            <div className="saved-notes-list">
+              {savedNotes.map((note) => {
+                const picked = selectedNoteIds.includes(note.id);
+                return (
+                  <div
+                    key={note.id}
+                    className={`saved-note-item ${picked ? 'selected' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="saved-note-pick"
+                      aria-pressed={picked}
+                      onClick={() => toggleNoteSelection(note.id)}
+                    >
+                      <span className="saved-note-title">
+                        {picked ? '✓ ' : ''}
+                        {note.title}
+                      </span>
+                      <span className="saved-note-meta">
+                        {note.dnaSummary} · {note.savedAt}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-tiny-btn danger"
+                      aria-label={`${note.title} 삭제`}
+                      onClick={() => {
+                        setSelectedNoteIds((prev) => prev.filter((x) => x !== note.id));
+                        onDeleteNote(note.id);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <span className="field-hint">
+              마음에 드는 가사가 나오면 우측 출력 모니터의 [노트 저장]을 눌러 나만의 취향 라이브러리를 쌓아보세요.
+            </span>
+          )}
+        </div>
       </div>
 
       {/* 2. Detailed Lyric Writing Style & Techniques */}
