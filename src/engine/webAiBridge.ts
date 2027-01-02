@@ -102,19 +102,27 @@ export function buildMasterPromptForLyrics(
           .join('\n')
       : `  ${structureLabel[req.structure]}`;
 
+  const lengthTextMap: Record<LyricRequest['targetLength'], string> = {
+    auto: '아래 곡 세부 구성 마디 수 기준 자동',
+    '2m': '약 2분 내외 (임팩트 있고 간결한 호흡)',
+    '3m': '약 3분 내외 (대중적인 표준 스트리밍 길이)',
+    '4m': '약 4분 내외 (서사와 여운이 풍부한 풀 트랙)',
+    '5m': '약 5분 내외 (깊은 빌드업과 확장된 벌스·간주의 롱 버전)',
+  };
+
   const masterPrompt = `당신은 최정상급 K-POP·글로벌 작사가입니다.
-아래 요청과 세부 곡 구성(섹션 순서·인트로 가사 여부·줄 수·마디 수)을 정확히 지켜 완성도 높은 가사만 작성해 주세요. (Style Prompt는 다음 단계에서 작성하므로 생략해도 됩니다.)
+아래 요청과 세부 곡 구성(목표 길이·섹션 순서·인트로 가사 여부·줄 수·마디 수)을 정확히 지켜 완성도 높은 가사만 작성해 주세요. (Style Prompt는 다음 단계에서 작성하므로 생략해도 됩니다.)
 
 - 가사 주제 (${req.topicMode === 'long' ? '상세 스토리/사연' : '핵심 주제'}):
 """
 ${req.topic || '밤하늘 아래의 작은 위로'}
 """
+- 꼭 녹여낼 키워드/소재: ${req.extraKeywords || '주제에 맞는 감각적인 이미지 자유롭게 활용'}
+- 목표 음악 길이: ${lengthTextMap[req.targetLength]}
 - 가사 언어: ${langLabel}
 - 표현 문체: ${writingStyleLines.length > 0 ? writingStyleLines.join(' + ') : '주제에 가장 자연스러운 문체'}
 - 세부 작사 기법: ${techniqueLines.length > 0 ? techniqueLines.join(' + ') : '자연스러운 리듬과 이미지 활용'}
 - 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}
-- 정서/문체 톤 메모: ${req.moodNote || '주제에 가장 잘 어울리는 자연스러운 톤'}
-- 꼭 녹여낼 키워드/소재: ${req.extraKeywords || '주제에 맞는 감각적인 이미지 자유롭게 활용'}
 
 [사용자 지정 곡 세부 구성 — 순서, 인트로 가사 여부, 줄 수, 마디 수를 반드시 준수]
 ${sectionBlueprintLines}

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Feather,
   FileText,
+  GripVertical,
   Layers,
   ListMusic,
   Minus,
@@ -32,6 +33,7 @@ import {
   LyricRequest,
   LyricSpeechTone,
   SectionKind,
+  SongLengthPreset,
   SongStructurePreset,
 } from '../types/music';
 
@@ -75,6 +77,47 @@ const SPEECH_TONE_OPTIONS: Array<{ value: LyricSpeechTone; label: string }> = [
   { value: 'polite', label: '존댓말 (정중·다정)' },
   { value: 'mixed', label: '자연스럽게 혼합' },
 ];
+
+const SONG_LENGTH_OPTIONS: Array<{
+  value: SongLengthPreset;
+  label: string;
+  targetSeconds?: number;
+}> = [
+  { value: 'auto', label: '구성 자동' },
+  { value: '2m', label: '짧게 (~2분)', targetSeconds: 120 },
+  { value: '3m', label: '표준 (~3분)', targetSeconds: 185 },
+  { value: '4m', label: '풀곡 (~4분)', targetSeconds: 240 },
+  { value: '5m', label: '롱 버전 (~5분)', targetSeconds: 300 },
+];
+
+function scaleSectionsForLength(
+  current: CustomSongSection[],
+  lengthPreset: SongLengthPreset,
+  bpm: number,
+): CustomSongSection[] {
+  const opt = SONG_LENGTH_OPTIONS.find((o) => o.value === lengthPreset);
+  if (!opt?.targetSeconds || current.length === 0) return current;
+
+  const currentBars = current.reduce((sum, s) => sum + s.barCount, 0) || 60;
+  const desiredTotalBars = Math.max(
+    16,
+    Math.round((opt.targetSeconds * Math.max(65, bpm)) / 240),
+  );
+  const ratio = desiredTotalBars / currentBars;
+
+  return current.map((sec) => {
+    const rawBars = Math.round((sec.barCount * ratio) / 2) * 2;
+    const minBars = sec.kind === 'intro' || sec.kind === 'outro' ? 2 : 4;
+    const barCount = Math.max(minBars, Math.min(32, rawBars));
+
+    if (!sec.includeLyrics) {
+      return { ...sec, barCount };
+    }
+    const rawLines = Math.round(sec.lineCount * Math.pow(ratio, 0.72));
+    const lineCount = Math.max(2, Math.min(16, rawLines));
+    return { ...sec, barCount, lineCount };
+  });
+}
 
 const ADDABLE_SECTION_TEMPLATES: Array<{
   kind: SectionKind;
@@ -229,6 +272,7 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   const [topicMode, setTopicMode] = useState<'short' | 'long'>('short');
   const [topic, setTopic] = useState('비 오는 날의 퇴근길');
   const [language, setLanguage] = useState<LyricLanguage>('ko');
+  const [targetLength, setTargetLength] = useState<SongLengthPreset>('3m');
   const [structure, setStructure] = useState<SongStructurePreset>('standard');
   const [sections, setSections] = useState<CustomSongSection[]>(() =>
     STRUCTURE_PRESET_METAS[0].createSections(),
@@ -237,10 +281,16 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   const [lyricTechniques, setLyricTechniques] = useState<string[]>(['sensory-detail']);
   const [perspective, setPerspective] = useState<LyricPerspective>('first-to-you');
   const [speechTone, setSpeechTone] = useState<LyricSpeechTone>('casual');
-  const [moodNote, setMoodNote] = useState('담담하고 따뜻한');
   const [extraKeywords, setExtraKeywords] = useState('가로등, 우산, 커피');
   const [showStructureEditor, setShowStructureEditor] = useState(true);
   const [seed, setSeed] = useState(0);
+
+  // Drag-and-drop state for section reordering
+  const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const [dragOverInfo, setDragOverInfo] = useState<{
+    index: number;
+    position: 'top' | 'bottom';
+  } | null>(null);
 
   const selectedPresetMeta = useMemo(
     () => STRUCTURE_PRESET_METAS.find((m) => m.value === structure) ?? STRUCTURE_PRESET_METAS[0],
@@ -266,12 +316,94 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
     setStructure(preset);
     const meta = STRUCTURE_PRESET_METAS.find((m) => m.value === preset);
     if (meta) {
-      setSections(meta.createSections());
+      const base = meta.createSections();
+      setSections(
+        targetLength === 'auto'
+          ? base
+          : scaleSectionsForLength(base, targetLength, currentBpm),
+      );
     }
   };
 
+  const handleSelectLength = (nextLength: SongLengthPreset) => {
+    setTargetLength(nextLength);
+    if (nextLength === 'auto') return;
+    const base = selectedPresetMeta.createSections();
+    // Preserve current section list shape/order/intro toggle while scaling bars & lines cleanly
+    setSections((prev) =>
+      scaleSectionsForLength(prev.length > 0 ? prev : base, nextLength, currentBpm),
+    );
+  };
+
   const handleResetSections = () => {
+    setTargetLength('auto');
     setSections(selectedPresetMeta.createSections());
+  };
+
+  const handleDragStart = (
+    e: React.DragEvent<HTMLDivElement>,
+    index: number,
+  ) => {
+    const target = e.target as HTMLElement | null;
+    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) {
+      e.preventDefault();
+      return;
+    }
+    setDraggedIdx(index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  };
+
+  const handleDragOver = (
+    e: React.DragEvent<HTMLDivElement>,
+    index: number,
+  ) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggedIdx === null || draggedIdx === index) {
+      setDragOverInfo(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const position: 'top' | 'bottom' =
+      e.clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
+    setDragOverInfo({ index, position });
+  };
+
+  const handleDrop = (
+    e: React.DragEvent<HTMLDivElement>,
+    dropIndex: number,
+  ) => {
+    e.preventDefault();
+    const fromIdx =
+      draggedIdx !== null ? draggedIdx : Number(e.dataTransfer.getData('text/plain'));
+    if (Number.isNaN(fromIdx) || fromIdx === dropIndex) {
+      setDraggedIdx(null);
+      setDragOverInfo(null);
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const placeAfter = e.clientY >= rect.top + rect.height / 2;
+
+    setSections((prev) => {
+      if (fromIdx < 0 || fromIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      let insertAt = placeAfter ? dropIndex + 1 : dropIndex;
+      if (fromIdx < insertAt) insertAt -= 1;
+      insertAt = Math.max(0, Math.min(next.length, insertAt));
+      next.splice(insertAt, 0, moved);
+      return next;
+    });
+
+    setDraggedIdx(null);
+    setDragOverInfo(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedIdx(null);
+    setDragOverInfo(null);
   };
 
   const updateSection = (uid: string, patch: Partial<CustomSongSection>) => {
@@ -334,13 +466,13 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
     topic,
     topicMode,
     language,
+    targetLength,
     structure,
     sections,
     writingStyles,
     lyricTechniques,
     perspective,
     speechTone,
-    moodNote,
     extraKeywords,
   });
 
@@ -441,6 +573,24 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
         </div>
       </div>
 
+      {/* Extra Keywords moved directly under Topic */}
+      <div className="field-group">
+        <div className="field-label-row">
+          <label htmlFor="lyric-keywords" className="field-label">
+            꼭 넣고 싶은 소재 (선택)
+          </label>
+          <span className="field-hint">가사 속에 자연스럽게 녹여낼 단어·이미지</span>
+        </div>
+        <input
+          id="lyric-keywords"
+          type="text"
+          className="studio-input"
+          value={extraKeywords}
+          onChange={(e) => setExtraKeywords(e.target.value)}
+          placeholder="예: 가로등, 우산, 커피, 새벽 공기"
+        />
+      </div>
+
       {/* 2. Detailed Lyric Writing Style & Techniques */}
       <div className="writing-style-deck">
         <div className="field-group">
@@ -529,6 +679,31 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
               ))}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Song Length Selector */}
+      <div className="field-group">
+        <div className="field-label-row">
+          <span className="field-label">
+            <Clock size={15} />
+            음악 길이 선택
+          </span>
+          <span className="field-hint">
+            길이를 고르면 아래 곡 구성의 마디·줄 수가 목표 시간에 맞춰 자동 조정됩니다
+          </span>
+        </div>
+        <div className="segment-group" role="group" aria-label="목표 음악 길이 선택">
+          {SONG_LENGTH_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`segment-btn ${targetLength === opt.value ? 'active' : ''}`}
+              onClick={() => handleSelectLength(opt.value)}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -722,150 +897,174 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
           ))}
         </div>
 
-        {/* Editable Section-by-Section Rows */}
+        {/* Editable Section-by-Section Rows (Drag & Drop supported) */}
         {showStructureEditor && (
           <div className="structure-detail-list">
-            {sections.map((sec, idx) => (
-              <div
-                key={sec.uid}
-                className={`structure-detail-row editable ${sec.accent ? 'accent' : ''}`}
-              >
-                <span className="structure-step-index">{idx + 1}</span>
-                <div className="structure-detail-main">
-                  <div className="structure-edit-top">
-                    <input
-                      type="text"
-                      className="section-inline-name"
-                      value={sec.name}
-                      onChange={(e) => updateSection(sec.uid, { name: e.target.value })}
-                      aria-label={`${idx + 1}번 섹션 이름`}
-                    />
-                    <input
-                      type="text"
-                      className="section-inline-tag"
-                      value={sec.tag}
-                      onChange={(e) => updateSection(sec.uid, { tag: e.target.value })}
-                      aria-label={`${sec.name} 메타태그`}
-                    />
+            <div className="drag-hint-bar">
+              <GripVertical size={13} />
+              <span>각 섹션 왼쪽 손잡이를 마우스로 끌어 순서를 자유롭게 바꿀 수 있습니다.</span>
+            </div>
+            {sections.map((sec, idx) => {
+              const isDragging = draggedIdx === idx;
+              const isOverTop =
+                dragOverInfo?.index === idx && dragOverInfo.position === 'top';
+              const isOverBottom =
+                dragOverInfo?.index === idx && dragOverInfo.position === 'bottom';
 
-                    <button
-                      type="button"
-                      className={`lyric-toggle-pill ${sec.includeLyrics ? 'on' : ''}`}
-                      onClick={() =>
-                        updateSection(sec.uid, {
-                          includeLyrics: !sec.includeLyrics,
-                          lineCount: !sec.includeLyrics
-                            ? Math.max(2, sec.lineCount)
-                            : sec.lineCount,
-                        })
-                      }
-                    >
-                      {sec.includeLyrics ? '가사 포함' : '연주 전용'}
-                    </button>
+              return (
+                <div
+                  key={sec.uid}
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, idx)}
+                  onDragOver={(e) => handleDragOver(e, idx)}
+                  onDrop={(e) => handleDrop(e, idx)}
+                  onDragEnd={handleDragEnd}
+                  className={`structure-detail-row editable ${sec.accent ? 'accent' : ''} ${isDragging ? 'dragging' : ''} ${isOverTop ? 'drag-over-top' : ''} ${isOverBottom ? 'drag-over-bottom' : ''}`}
+                >
+                  <span
+                    className="drag-handle"
+                    title="마우스로 드래그해 순서 변경"
+                    aria-hidden="true"
+                  >
+                    <GripVertical size={15} />
+                  </span>
+                  <span className="structure-step-index">{idx + 1}</span>
+                  <div className="structure-detail-main">
+                    <div className="structure-edit-top">
+                      <input
+                        type="text"
+                        className="section-inline-name"
+                        value={sec.name}
+                        onChange={(e) => updateSection(sec.uid, { name: e.target.value })}
+                        aria-label={`${idx + 1}번 섹션 이름`}
+                      />
+                      <input
+                        type="text"
+                        className="section-inline-tag"
+                        value={sec.tag}
+                        onChange={(e) => updateSection(sec.uid, { tag: e.target.value })}
+                        aria-label={`${sec.name} 메타태그`}
+                      />
 
-                    {sec.includeLyrics && (
+                      <button
+                        type="button"
+                        className={`lyric-toggle-pill ${sec.includeLyrics ? 'on' : ''}`}
+                        onClick={() =>
+                          updateSection(sec.uid, {
+                            includeLyrics: !sec.includeLyrics,
+                            lineCount: !sec.includeLyrics
+                              ? Math.max(2, sec.lineCount)
+                              : sec.lineCount,
+                          })
+                        }
+                      >
+                        {sec.includeLyrics ? '가사 포함' : '연주 전용'}
+                      </button>
+
+                      {sec.includeLyrics && (
+                        <div className="mini-stepper">
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() =>
+                              updateSection(sec.uid, {
+                                lineCount: Math.max(1, sec.lineCount - 1),
+                              })
+                            }
+                            aria-label={`${sec.name} 줄 수 감소`}
+                          >
+                            <Minus size={11} />
+                          </button>
+                          <span className="stepper-val">{sec.lineCount}줄</span>
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            onClick={() =>
+                              updateSection(sec.uid, {
+                                lineCount: Math.min(16, sec.lineCount + 1),
+                              })
+                            }
+                            aria-label={`${sec.name} 줄 수 증가`}
+                          >
+                            <Plus size={11} />
+                          </button>
+                        </div>
+                      )}
+
                       <div className="mini-stepper">
                         <button
                           type="button"
                           className="stepper-btn"
                           onClick={() =>
                             updateSection(sec.uid, {
-                              lineCount: Math.max(1, sec.lineCount - 1),
+                              barCount: Math.max(2, sec.barCount - 2),
                             })
                           }
-                          aria-label={`${sec.name} 줄 수 감소`}
+                          aria-label={`${sec.name} 마디 수 감소`}
                         >
                           <Minus size={11} />
                         </button>
-                        <span className="stepper-val">{sec.lineCount}줄</span>
+                        <span className="stepper-val">{sec.barCount}마디</span>
                         <button
                           type="button"
                           className="stepper-btn"
                           onClick={() =>
                             updateSection(sec.uid, {
-                              lineCount: Math.min(16, sec.lineCount + 1),
+                              barCount: Math.min(32, sec.barCount + 2),
                             })
                           }
-                          aria-label={`${sec.name} 줄 수 증가`}
+                          aria-label={`${sec.name} 마디 수 증가`}
                         >
                           <Plus size={11} />
                         </button>
                       </div>
-                    )}
 
-                    <div className="mini-stepper">
-                      <button
-                        type="button"
-                        className="stepper-btn"
-                        onClick={() =>
-                          updateSection(sec.uid, {
-                            barCount: Math.max(2, sec.barCount - 2),
-                          })
-                        }
-                        aria-label={`${sec.name} 마디 수 감소`}
-                      >
-                        <Minus size={11} />
-                      </button>
-                      <span className="stepper-val">{sec.barCount}마디</span>
-                      <button
-                        type="button"
-                        className="stepper-btn"
-                        onClick={() =>
-                          updateSection(sec.uid, {
-                            barCount: Math.min(32, sec.barCount + 2),
-                          })
-                        }
-                        aria-label={`${sec.name} 마디 수 증가`}
-                      >
-                        <Plus size={11} />
-                      </button>
+                      <div className="section-row-actions">
+                        <button
+                          type="button"
+                          className="icon-tiny-btn"
+                          disabled={idx === 0}
+                          onClick={() => moveSection(idx, -1)}
+                          aria-label={`${sec.name} 위로 이동`}
+                          title="위로 이동"
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-tiny-btn"
+                          disabled={idx === sections.length - 1}
+                          onClick={() => moveSection(idx, 1)}
+                          aria-label={`${sec.name} 아래로 이동`}
+                          title="아래로 이동"
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-tiny-btn danger"
+                          disabled={sections.length <= 1}
+                          onClick={() => removeSection(sec.uid)}
+                          aria-label={`${sec.name} 삭제`}
+                          title="섹션 삭제"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="section-row-actions">
-                      <button
-                        type="button"
-                        className="icon-tiny-btn"
-                        disabled={idx === 0}
-                        onClick={() => moveSection(idx, -1)}
-                        aria-label={`${sec.name} 위로 이동`}
-                        title="위로 이동"
-                      >
-                        <ArrowUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-tiny-btn"
-                        disabled={idx === sections.length - 1}
-                        onClick={() => moveSection(idx, 1)}
-                        aria-label={`${sec.name} 아래로 이동`}
-                        title="아래로 이동"
-                      >
-                        <ArrowDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-tiny-btn danger"
-                        disabled={sections.length <= 1}
-                        onClick={() => removeSection(sec.uid)}
-                        aria-label={`${sec.name} 삭제`}
-                        title="섹션 삭제"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
+                    <input
+                      type="text"
+                      className="section-inline-role"
+                      value={sec.role}
+                      onChange={(e) => updateSection(sec.uid, { role: e.target.value })}
+                      placeholder="이 섹션의 역할이나 보컬·연주 디렉션을 입력하세요"
+                      aria-label={`${sec.name} 역할 메모`}
+                    />
                   </div>
-
-                  <input
-                    type="text"
-                    className="section-inline-role"
-                    value={sec.role}
-                    onChange={(e) => updateSection(sec.uid, { role: e.target.value })}
-                    placeholder="이 섹션의 역할이나 보컬·연주 디렉션을 입력하세요"
-                    aria-label={`${sec.name} 역할 메모`}
-                  />
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
             {/* Add Section Bar */}
             <div className="add-section-bar">
@@ -886,36 +1085,6 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
             </div>
           </div>
         )}
-      </div>
-
-      <div className="field-row">
-        <div className="field-group">
-          <label htmlFor="lyric-mood" className="field-label">
-            정서 / 문체 톤 (선택)
-          </label>
-          <input
-            id="lyric-mood"
-            type="text"
-            className="studio-input"
-            value={moodNote}
-            onChange={(e) => setMoodNote(e.target.value)}
-            placeholder="예: 서정적인, 거침없는, 위로하는"
-          />
-        </div>
-
-        <div className="field-group">
-          <label htmlFor="lyric-keywords" className="field-label">
-            꼭 넣고 싶은 소재 (선택)
-          </label>
-          <input
-            id="lyric-keywords"
-            type="text"
-            className="studio-input"
-            value={extraKeywords}
-            onChange={(e) => setExtraKeywords(e.target.value)}
-            placeholder="예: 가로등, 커피, 새벽 공기"
-          />
-        </div>
       </div>
 
       <div className="deck-actions">

@@ -27,6 +27,8 @@ export type LyricLanguage = 'ko' | 'en' | 'mix';
 
 export type SongStructurePreset = 'standard' | 'ballad-arc' | 'rap-focused' | 'rap-hook';
 
+export type SongLengthPreset = 'auto' | '2m' | '3m' | '4m' | '5m';
+
 export type LyricPerspective = 'first-to-you' | 'first-solo' | 'we-together' | 'third-person';
 
 export type LyricSpeechTone = 'casual' | 'polite' | 'mixed';
@@ -91,13 +93,14 @@ export interface LyricRequest {
   topicMode: 'short' | 'long';
   genreId?: string;
   language: LyricLanguage;
+  targetLength: SongLengthPreset;
   structure: SongStructurePreset;
   sections: CustomSongSection[];
   writingStyles: string[];
   lyricTechniques: string[];
   perspective: LyricPerspective;
   speechTone: LyricSpeechTone;
-  moodNote: string;
+  moodNote?: string;
   extraKeywords: string;
 }
 

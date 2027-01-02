@@ -164,14 +164,22 @@ export async function generateLyricsWithGemini(
           .join('\n')
       : structureGuideMap[req.structure];
 
-  const prompt = `Task: Write original, singable song lyrics and matching ${platform.toUpperCase()} style prompt.
+  const lengthGuideMap: Record<LyricRequest['targetLength'], string> = {
+    auto: 'Follow total bars of the section structure',
+    '2m': 'Compact ~2 minutes track',
+    '3m': 'Standard ~3 minutes track',
+    '4m': 'Full ~4 minutes track with rich emotional arc',
+    '5m': 'Extended ~5 minutes long-form track with spacious build-up',
+  };
+
+  const prompt = `Task: Write original, singable song lyrics only.
 - Topic (${req.topicMode === 'long' ? 'detailed story' : 'concise topic'}): ${req.topic}
-${genreTag ? `- Reference Genre: ${genreTag.label} (${genreTag.en})\n` : '- Genre: Open / genre-agnostic (focus purely on strong lyrical storytelling matching the writing style)\n'}- Language: ${langMap[req.language]}
-- Lyric writing style(s): ${writingStylesDesc || 'Natural expression matching the genre and topic'}
+- Extra keywords/motifs to weave in: ${req.extraKeywords || 'None'}
+- Target song length: ${lengthGuideMap[req.targetLength]}
+- Language: ${langMap[req.language]}
+- Lyric writing style(s): ${writingStylesDesc || 'Natural expression matching the topic'}
 - Lyric techniques: ${techniquesDesc || 'Natural imagery and rhythm'}
 - Perspective: ${req.perspective} | Speech tone: ${req.speechTone}
-- Mood / tone note: ${req.moodNote || 'Match the topic and genre organically'}
-- Extra keywords to weave in: ${req.extraKeywords || 'None'}
 - Exact section structure (follow strictly including Intro lyrics toggle, exact line counts, and bar counts):
 ${customSectionSpec}
 - IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s). Do NOT write lyric lines for any section marked "Instrumental ONLY".`;

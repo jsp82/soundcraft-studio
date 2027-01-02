@@ -556,7 +556,7 @@ export function generateLocalLyrics(
   const genreTag = getTagById(resolvedGenreId) ?? GENRE_TAGS[0];
   const profile = getGenreProfile(genreTag.id);
   const kw = req.extraKeywords.trim();
-  const moodNote = req.moodNote.trim();
+  const moodNote = (req.moodNote ?? '').trim();
 
   const useKo = req.language === 'ko' || req.language === 'mix';
   const useMix = req.language === 'mix';
@@ -869,6 +869,14 @@ export function generateLocalLyrics(
         instrumental: false,
       };
 
+  const lengthLabelMap: Record<LyricRequest['targetLength'], string> = {
+    auto: '구성 기준 자동',
+    '2m': '약 2분 (짧은 곡)',
+    '3m': '약 3분 (표준)',
+    '4m': '약 4분 (풀 트랙)',
+    '5m': '약 5분 (롱 버전)',
+  };
+
   return {
     id: createId(),
     sourceTab: 'lyrics',
@@ -883,10 +891,10 @@ export function generateLocalLyrics(
       key: patch.musicalKey,
       genreLabels: ['1단계 가사 생성'],
       moodLabels: selectedStyleLabels.slice(0, 2),
-      vocalLabel: `${activeSections.length}섹션 · ${totalBars}마디`,
+      vocalLabel: `${lengthLabelMap[req.targetLength]} · ${activeSections.length}섹션 · ${totalBars}마디`,
     },
     productionNotes: [
-      `커스텀 곡 구성(${activeSections.length}개 섹션 · 총 ${totalBars}마디${introSection ? ` · 인트로 ${introSection.includeLyrics ? `가사 ${introSection.lineCount}줄 포함` : '연주 전용'}` : ''})에 맞춰 가사만 생성했습니다.`,
+      `목표 길이(${lengthLabelMap[req.targetLength]})와 커스텀 곡 구성(${activeSections.length}개 섹션 · 총 ${totalBars}마디${introSection ? ` · 인트로 ${introSection.includeLyrics ? `가사 ${introSection.lineCount}줄 포함` : '연주 전용'}` : ''})에 맞춰 가사만 생성했습니다.`,
       `선택한 작사 방식(${selectedStyleLabels.length > 0 ? selectedStyleLabels.join(', ') : '기본 문체'})을 반영했습니다. 우측에서 가사를 다듬은 뒤 [2. 테마 빌더]로 이동하세요.`,
     ],
     extractedPatch: currentPatch,

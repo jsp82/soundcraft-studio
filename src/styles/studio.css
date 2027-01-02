@@ -1095,8 +1095,51 @@ select:focus-visible {
 }
 
 /* Editable Section Controls */
+.drag-hint-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  padding: 2px 4px 4px;
+}
+
 .structure-detail-row.editable {
   padding: 9px 10px;
+  cursor: grab;
+  position: relative;
+  transition: opacity 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.structure-detail-row.editable:active {
+  cursor: grabbing;
+}
+
+.structure-detail-row.dragging {
+  opacity: 0.45;
+  border: 1px dashed var(--accent-signal);
+}
+
+.structure-detail-row.drag-over-top {
+  box-shadow: 0 -3px 0 0 var(--accent-signal);
+}
+
+.structure-detail-row.drag-over-bottom {
+  box-shadow: 0 3px 0 0 var(--accent-signal);
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  padding-top: 3px;
+  flex-shrink: 0;
+  cursor: grab;
+}
+
+.structure-detail-row.editable:hover .drag-handle {
+  color: var(--ink-primary);
 }
 
 .structure-edit-top {
