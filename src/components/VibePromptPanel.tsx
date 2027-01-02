@@ -13,7 +13,7 @@ export const VibePromptPanel: React.FC<VibePromptPanelProps> = ({
   onSendToWebAi,
   isLoading,
 }) => {
-  const [phrase, setPhrase] = useState('새벽 감성 째즈 힙합');
+  const [phrase, setPhrase] = useState('');
   const [forceInstrumental, setForceInstrumental] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {

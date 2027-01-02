@@ -336,7 +336,7 @@ export const OutputMonitor: React.FC<OutputMonitorProps> = ({
                   className="monitor-action-btn primary"
                   onClick={() => onProceedToSunoPrompt()}
                 >
-                  다음: 3. Suno AI 프롬프트 생성
+                  다음: 3. 프롬프트 생성
                   <ArrowRight size={15} />
                 </button>
               )}

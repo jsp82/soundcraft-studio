@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_PATCH,
+  EMPTY_PATCH,
   GENRE_TAGS,
   INSTRUMENT_TAGS,
   MOOD_TAGS,
@@ -113,7 +113,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
   };
 
   const handleReset = () => {
-    onChangePatch(DEFAULT_PATCH);
+    onChangePatch(EMPTY_PATCH);
     setCustomNote('');
     setSearchQuery('');
     setTrendOnly(false);
@@ -606,7 +606,7 @@ export const PatchBuilderPanel: React.FC<PatchBuilderPanelProps> = ({
           className="btn-secondary"
           onClick={onGoToLyricStudio}
         >
-          다음: 3. Suno AI 프롬프트 보기
+          다음: 3. 프롬프트 생성
           <ArrowRight size={16} />
         </button>
       </div>

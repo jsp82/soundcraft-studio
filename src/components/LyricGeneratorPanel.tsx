@@ -5,11 +5,12 @@ import {
   ArrowUp,
   BookmarkCheck,
   BookmarkPlus,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Clock,
-  Dna,
+  Disc3,
   ExternalLink,
   Feather,
   FileText,
@@ -32,7 +33,6 @@ import {
   LYRIC_TECHNIQUE_OPTIONS,
   STRUCTURE_PRESET_METAS,
 } from '../data/musicCatalog';
-import { analyzeLyricStyleDna } from '../engine/lyricDnaAnalyzer';
 import {
   CustomSongSection,
   LyricLanguage,
@@ -55,20 +55,6 @@ interface LyricGeneratorPanelProps {
   onDeleteNote: (id: string) => void;
   isLoading: boolean;
 }
-
-const SHORT_TOPIC_EXAMPLES = [
-  '비 오는 날의 퇴근길',
-  '힘들어 하는 친구에게 건네는 위로',
-  '새벽 2시 한강을 걷는 기분',
-  '포기하지 않고 다시 시작하는 내일',
-  '오래된 사진첩 속 첫사랑의 기억',
-];
-
-const LONG_TOPIC_EXAMPLES = [
-  '오랫동안 마음을 주었던 사람과 헤어진 뒤 비 오는 밤 버스를 타고 집으로 돌아가는 길. 창밖으로 번지는 가로등 불빛을 보며 후회와 고마움이 동시에 밀려오지만, 내일부터는 조금 더 단단하게 살아가겠다고 다짐하는 이야기.',
-  '하루 종일 회사에서 지쳐 말 한마디 꺼낼 힘도 없는 친구와 새벽 편의점 앞 테이블에 마주 앉아 따뜻한 캔커피를 건네며, 잘 해내지 못해도 괜찮으니 오늘 밤만큼은 쉬어가자는 진심 어린 위로를 전하는 노래.',
-  '아무도 내 꿈을 믿어주지 않던 지하 연습실에서 밤을 새우며 비트 위에 라임을 적던 시절부터, 마침내 무대 조명 아래 서서 나를 증명해 내는 순간까지의 거침없는 성장 스토리.',
-];
 
 const LANGUAGE_OPTIONS: Array<{ value: LyricLanguage; label: string }> = [
   { value: 'ko', label: '한국어' },
@@ -284,24 +270,25 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
   isLoading,
 }) => {
   const [topicMode, setTopicMode] = useState<'short' | 'long'>('short');
-  const [topic, setTopic] = useState('비 오는 날의 퇴근길');
+  const [topic, setTopic] = useState('');
   const [language, setLanguage] = useState<LyricLanguage>('ko');
   const [targetLength, setTargetLength] = useState<SongLengthPreset>('3m');
   const [structure, setStructure] = useState<SongStructurePreset>('standard');
   const [sections, setSections] = useState<CustomSongSection[]>(() =>
     STRUCTURE_PRESET_METAS[0].createSections(),
   );
-  const [writingStyles, setWritingStyles] = useState<string[]>(['poetic']);
-  const [lyricTechniques, setLyricTechniques] = useState<string[]>(['sensory-detail']);
+  const [writingStyles, setWritingStyles] = useState<string[]>([]);
+  const [lyricTechniques, setLyricTechniques] = useState<string[]>([]);
   const [perspective, setPerspective] = useState<LyricPerspective>('first-to-you');
   const [speechTone, setSpeechTone] = useState<LyricSpeechTone>('casual');
-  const [extraKeywords, setExtraKeywords] = useState('가로등, 우산, 커피');
+  const [extraKeywords, setExtraKeywords] = useState('');
 
-  // Hit formula, AI cliché guard, Reference Lyric DNA & Personal Lyric Notes
+  // Hit formula, AI cliché guard, Reference Artist+Song & Personal Lyric Notes
   const [hitFormulaId, setHitFormulaId] = useState<string>('');
   const [avoidCliches, setAvoidCliches] = useState<boolean>(true);
-  const [referenceLyrics, setReferenceLyrics] = useState<string>('');
-  const [showRefDnaBox, setShowRefDnaBox] = useState<boolean>(false);
+  const [referenceArtist, setReferenceArtist] = useState<string>('');
+  const [referenceSongTitle, setReferenceSongTitle] = useState<string>('');
+  const [referenceSongEnabled, setReferenceSongEnabled] = useState<boolean>(false);
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [newNoteTitle, setNewNoteTitle] = useState<string>('');
   const [newNoteBody, setNewNoteBody] = useState<string>('');
@@ -309,11 +296,6 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
 
   const [showStructureEditor, setShowStructureEditor] = useState(true);
   const [seed, setSeed] = useState(0);
-
-  const referenceDna = useMemo(
-    () => analyzeLyricStyleDna(referenceLyrics),
-    [referenceLyrics],
-  );
 
   const selectedNotes = useMemo(
     () => savedNotes.filter((n) => selectedNoteIds.includes(n.id)),
@@ -538,8 +520,11 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
     speechTone,
     hitFormulaId: hitFormulaId || undefined,
     avoidCliches,
-    referenceLyrics: referenceLyrics.trim() || undefined,
-    referenceDna,
+    referenceSong: {
+      artist: referenceArtist.trim(),
+      title: referenceSongTitle.trim(),
+      enabled: referenceSongEnabled,
+    },
     selectedNotes,
     extraKeywords,
   });
@@ -606,7 +591,7 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
             className="studio-input"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
-            placeholder="예: 비 오는 날의 퇴근길, 지친 하루 끝 위로"
+            placeholder="예: 비 오는 날의 퇴근길, 지친 하루 끝 위로, 새벽 2시 한강 산책"
             required
           />
         ) : (
@@ -616,7 +601,7 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
               className="studio-textarea topic-long-input"
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              placeholder="곡에 담고 싶은 구체적인 사연, 배경, 감정 변화, 꼭 들어가야 할 장면을 길게 자유롭게 적어주세요."
+              placeholder="예: 오랫동안 사귄 사람과 헤어진 뒤 비 오는 밤 버스를 타고 집에 가는 길. 창밖 가로등 불빛을 보며 후회와 고마움이 교차하지만 내일부터는 단단하게 살아가겠다고 다짐하는 이야기..."
               required
             />
             <span className="field-hint" style={{ textAlign: 'right' }}>
@@ -624,21 +609,6 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
             </span>
           </div>
         )}
-
-        <div className="chip-grid" aria-label="추천 주제 예시">
-          {(topicMode === 'short' ? SHORT_TOPIC_EXAMPLES : LONG_TOPIC_EXAMPLES).map(
-            (example, idx) => (
-              <button
-                key={idx}
-                type="button"
-                className="example-chip"
-                onClick={() => setTopic(example)}
-              >
-                {topicMode === 'short' ? example : `긴 사연 예시 ${idx + 1}: ${example.slice(0, 26)}…`}
-              </button>
-            ),
-          )}
-        </div>
       </div>
 
       {/* Extra Keywords moved directly under Topic */}
@@ -699,77 +669,51 @@ export const LyricGeneratorPanel: React.FC<LyricGeneratorPanelProps> = ({
           </div>
         </div>
 
-        {/* 1. Reference Lyric Style DNA Analyzer */}
+        {/* 1. Reference Song Style (Artist + Song Title + Apply Toggle) */}
         <div className="dna-sub-box">
           <div className="field-label-row">
             <span className="field-label">
-              <Dna size={15} />
-              레퍼런스 가사 '스타일 DNA' 분석기
-              {referenceDna && (
-                <span className="channel-badge">DNA 추출 완료</span>
-              )}
+              <Disc3 size={15} />
+              레퍼런스 가사 스타일 (가수 · 노래 제목 참고)
             </span>
             <button
               type="button"
-              className="btn-ghost"
-              style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
-              onClick={() => setShowRefDnaBox((v) => !v)}
+              role="switch"
+              aria-checked={referenceSongEnabled}
+              className={`toggle-btn compact ${referenceSongEnabled ? 'on' : ''}`}
+              onClick={() => setReferenceSongEnabled((v) => !v)}
             >
-              {showRefDnaBox ? '접기' : '좋아하는 가사 분석하기'}
-              {showRefDnaBox ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {referenceSongEnabled && <Check size={13} />}
+              {referenceSongEnabled ? '반영함' : '미반영'}
             </button>
           </div>
 
-          {showRefDnaBox && (
-            <div className="field-group" style={{ marginTop: 6 }}>
-              <textarea
-                className="studio-textarea"
-                style={{ minHeight: 105, fontSize: 13 }}
-                value={referenceLyrics}
-                onChange={(e) => setReferenceLyrics(e.target.value)}
-                placeholder="좋아하는 노래 가사(1절~후렴 정도)를 붙여넣으세요. 원문 문장은 절대 복사하지 않고, 한 줄 음절 호흡·종결 어미·영어 비율·훅 반복 리듬 DNA만 추출해 새 곡에 적용합니다."
-              />
+          <div className="field-row">
+            <input
+              type="text"
+              className="studio-input"
+              value={referenceArtist}
+              onChange={(e) => setReferenceArtist(e.target.value)}
+              placeholder="가수 이름 (예: 아이유, 데이식스, 뉴진스)"
+              aria-label="레퍼런스 가수 이름"
+            />
+            <input
+              type="text"
+              className="studio-input"
+              value={referenceSongTitle}
+              onChange={(e) => setReferenceSongTitle(e.target.value)}
+              placeholder="노래 제목 (예: 밤편지, 한 페이지가 될 수 있게)"
+              aria-label="레퍼런스 노래 제목"
+            />
+          </div>
 
-              {referenceDna ? (
-                <div className="dna-result-strip">
-                  <div className="dna-metrics">
-                    <span className="dna-metric-pill">
-                      평균 {referenceDna.avgSyllables}음절/줄
-                    </span>
-                    <span className="dna-metric-pill">{referenceDna.breathFeel}</span>
-                    <span className="dna-metric-pill">{referenceDna.endingStyle}</span>
-                    <span className="dna-metric-pill">
-                      영어 비중 {referenceDna.englishRatio}%
-                    </span>
-                    <span className="dna-metric-pill">{referenceDna.repetitionLabel}</span>
-                  </div>
-                  <div className="dna-actions-row">
-                    <span className="field-hint">
-                      저작권 안전: 원문 구절 복제 없이 위 리듬·어미 DNA만 모델에 전달됩니다.
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      style={{ minHeight: 28, fontSize: 12 }}
-                      onClick={() =>
-                        onSaveNote(
-                          `레퍼런스 DNA (${referenceDna.avgSyllables}음절)`,
-                          referenceLyrics,
-                        )
-                      }
-                    >
-                      <BookmarkPlus size={13} />
-                      내 작사 노트에 저장
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <span className="field-hint">
-                  2줄 이상 붙여넣으면 음절 호흡·어미·훅 리듬 DNA가 자동 분석됩니다.
-                </span>
-              )}
-            </div>
-          )}
+          <span className="field-hint">
+            {referenceSongEnabled
+              ? referenceArtist.trim() || referenceSongTitle.trim()
+                ? `[반영함] "${[referenceArtist.trim(), referenceSongTitle.trim()].filter(Boolean).join(' - ')}"의 곡 구성과 가사 스타일·호흡을 참고해 새로운 가사를 작성합니다. (원곡 가사 복제 없음)`
+                : '[반영함] 참고할 가수 이름이나 노래 제목을 입력해 주세요.'
+              : '가수와 노래 제목을 입력한 뒤 오른쪽 버튼을 눌러 [반영함]으로 켜면 해당 노래의 곡 구성과 가사 스타일을 참고합니다.'}
+          </span>
         </div>
 
         {/* 3. Personal Saved Lyric Reference Notes */}

@@ -251,6 +251,18 @@ export const DEFAULT_PATCH: StudioPatch = {
   instrumental: false,
 };
 
+export const EMPTY_PATCH: StudioPatch = {
+  genres: [],
+  instruments: [],
+  moods: [],
+  vocals: [],
+  textures: [],
+  bpm: 92,
+  musicalKey: 'C Major',
+  energy: 'medium',
+  instrumental: false,
+};
+
 export interface StudioPreset {
   id: string;
   name: string;

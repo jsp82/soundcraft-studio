@@ -116,6 +116,35 @@ export interface SavedLyricNote {
   savedAt: string;
 }
 
+export interface ReferenceSongConfig {
+  artist: string;
+  title: string;
+  enabled: boolean;
+}
+
+export interface FinalSunoPromptBundle {
+  id: string;
+  songTitle: string;
+  lyrics: string;
+  platform: TargetPlatform;
+  engineUsed: ResultEngineSource;
+  modelLabel?: string;
+  compatibilityScore: string;
+  compatibilityReview: string[];
+  sectionsBreakdown: {
+    genre: string;
+    structure: string;
+    vocalStyle: string;
+    instruments: string;
+    mood: string;
+    tempoAndMix: string;
+  };
+  structuredPrompt: string;
+  compactStylePrompt: string;
+  excludePrompt: string;
+  createdAt: string;
+}
+
 export interface LyricRequest {
   topic: string;
   topicMode: 'short' | 'long';
@@ -130,6 +159,7 @@ export interface LyricRequest {
   speechTone: LyricSpeechTone;
   hitFormulaId?: string;
   avoidCliches: boolean;
+  referenceSong?: ReferenceSongConfig;
   referenceLyrics?: string;
   referenceDna?: LyricDnaReport | null;
   selectedNotes?: SavedLyricNote[];

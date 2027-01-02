@@ -8,12 +8,17 @@ import {
   getTagLabels,
 } from '../data/musicCatalog';
 import {
+  FinalSunoPromptBundle,
   LyricRequest,
   MenuTab,
   PromptResult,
   StudioPatch,
   TargetPlatform,
 } from '../types/music';
+import {
+  generateFinalPromptBundleLocal,
+  simplifySectionMetaTags,
+} from './localGenerator';
 
 export interface WebAiDraftContext {
   sourceTab: MenuTab;
@@ -124,6 +129,11 @@ export function buildMasterPromptForLyrics(
     ? `\n[적용할 히트곡 작사 공식: ${hitFormula.label}]\n- 핵심 공식: ${hitFormula.summary}\n- 프로듀싱 가이드: ${hitFormula.blueprintPrompt}`
     : '';
 
+  const refSongBlock =
+    req.referenceSong?.enabled && (req.referenceSong.artist.trim() || req.referenceSong.title.trim())
+      ? `\n[레퍼런스 참고 곡 — 반영함 ON]\n- 참고 가수 / 노래 제목: ${[req.referenceSong.artist.trim(), req.referenceSong.title.trim()].filter(Boolean).join(' - ')}\n- 지시: 이 노래의 실제 곡 구성 흐름, 음절 호흡, 감정선, 어미와 가사 스타일 특징을 깊이 분석해 반영하세요. 단, 저작권 준수를 위해 원곡의 실제 가사 문장이나 구절은 절대 복제하지 말고 100% 새로운 오리지널 가사로 작성하세요.`
+      : '';
+
   const dnaBlock = req.referenceDna
     ? `\n${req.referenceDna.promptDirective}`
     : '';
@@ -150,7 +160,7 @@ ${req.topic || '밤하늘 아래의 작은 위로'}
 - 가사 언어: ${langLabel}
 - 표현 문체: ${writingStyleLines.length > 0 ? writingStyleLines.join(' + ') : '주제에 가장 자연스러운 문체'}
 - 세부 작사 기법: ${techniqueLines.length > 0 ? techniqueLines.join(' + ') : '자연스러운 리듬과 이미지 활용'}
-- 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}${hitFormulaBlock}${clicheGuardBlock}${dnaBlock}${savedNotesBlock}
+- 화자 시점 / 말투: ${perspectiveMap[req.perspective]} / ${toneMap[req.speechTone]}${refSongBlock}${hitFormulaBlock}${clicheGuardBlock}${dnaBlock}${savedNotesBlock}
 
 [사용자 지정 곡 세부 구성 — 순서, 인트로 가사 여부, 줄 수, 마디 수를 반드시 준수]
 ${sectionBlueprintLines}
@@ -456,6 +466,161 @@ export function parseWebAiResponse(
     },
     productionNotes,
     extractedPatch: context.extractedPatch,
+    createdAt: new Date().toLocaleTimeString('ko-KR', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+  };
+}
+
+// ---------- STEP 3: FINAL REVIEWED & STRUCTURED PROMPT BUNDLE BRIDGE ----------
+
+export function buildMasterPromptForFinalBundle(
+  patch: StudioPatch,
+  rawLyrics: string,
+  platform: TargetPlatform,
+  songTitleHint = '',
+  themeStyleHint = '',
+): string {
+  const genresKr = getTagLabels(patch.genres).join(', ') || '가사에 가장 잘 어울리는 장르 추천';
+  const instKr = getTagLabels(patch.instruments).join(', ') || '장르에 어울리는 핵심 악기';
+  const moodsKr = getTagLabels(patch.moods).join(', ') || '가사 정서에 맞는 분위기';
+  const vocalsKr = patch.instrumental && !rawLyrics.trim()
+    ? '보컬 없음 (Instrumental)'
+    : getTagLabels(patch.vocals).join(', ') || '가사 호흡에 어울리는 보컬';
+  const texturesKr = getTagLabels(patch.textures).join(', ') || '선명한 스튜디오 마스터';
+
+  return `당신은 최정상급 Suno/Udio AI 음악 프로듀서입니다.
+1단계에서 작성된 [가사]와 2단계 [테마 빌더] 설정 및 기존 테마 프롬프트가 서로 잘 어울리는지 꼼꼼히 검토한 뒤, 장르·곡 구성·보컬 스타일·악기·분위기·템포/믹싱을 항목별로 깔끔하게 구분한 최종 프롬프트를 만들어 주세요.
+
+- ${platformRuleText(platform)}
+- 현재 노래 제목 초안: ${songTitleHint || '(가사에 어울리는 매력적인 한국어 제목 생성)'}
+- 2단계 선택 테마:
+  * 장르: ${genresKr}
+  * 악기: ${instKr}
+  * 분위기: ${moodsKr}
+  * 보컬: ${vocalsKr}
+  * 믹싱/질감: ${texturesKr}
+  * BPM / 조성 / 에너지: ${patch.bpm} BPM / ${patch.musicalKey} / ${patch.energy}
+- 2단계 테마 프롬프트 초안: ${themeStyleHint || '없음'}
+
+[1단계 생성 가사]
+"""
+${rawLyrics.trim() || '(가사 없음 — 연주곡 구성)'}
+"""
+
+[출력 형식 규칙 — 반드시 아래 구분자를 그대로 사용해 답변해 주세요]
+===SONG_TITLE===
+가사와 테마에 가장 잘 어울리는 완성된 한국어 노래 제목 (1줄)
+===REVIEW_SCORE===
+가사·테마 궁합 판정 요약 (예: 가사·테마 궁합 최상 / 템포·보컬 미세 보정 완료)
+===REVIEW===
+- 가사와 선택한 장르/분위기/보컬의 궁합 검토 결과 1 (한국어)
+- 더 자연스러운 결과물을 위해 보강·조율한 프로덕션 포인트 2 (한국어)
+===GENRE===
+영문 장르 설명 (예: jazz hip-hop, lo-fi boom bap)
+===STRUCTURE===
+실제 가사에 맞춘 곡 구성 흐름 (예: [Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Bridge] -> [Final Chorus] -> [Interlude] -> [Outro])
+===VOCAL===
+영문 보컬 스타일 및 가창 디렉션
+===INSTRUMENTS===
+영문 핵심 악기 및 사운드 소스
+===MOOD===
+영문 분위기 및 정서 뉘앙스
+===TEMPO_MIX===
+영문 BPM, 조성(Key), 믹싱/질감 지시
+===COMPACT_STYLE===
+Suno/Udio Style 입력칸에 그대로 붙여넣을 수 있는 통합 영문 Style Prompt (아티스트 실명 제외)
+===EXCLUDE===
+피해야 할 사운드 영문 부정 태그 (콤마 구분)
+===LYRICS===
+사용자의 가사 원문 단어는 그대로 유지하되, 메타태그는 반드시 [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Bridge], [Final Chorus], [Interlude], [Outro] 처럼 부가 설명 없는 심플한 구성 태그만 남긴 최종 가사`;
+}
+
+export function parseFinalBundleResponse(
+  rawText: string,
+  patch: StudioPatch,
+  rawLyrics: string,
+  platform: TargetPlatform,
+  engineUsed: FinalSunoPromptBundle['engineUsed'],
+  modelLabel: string | undefined,
+  songTitleHint = '',
+  themeStyleHint = '',
+  themeExcludeHint = '',
+): FinalSunoPromptBundle {
+  const fallback = generateFinalPromptBundleLocal(
+    patch,
+    rawLyrics,
+    platform,
+    songTitleHint,
+    themeStyleHint,
+    themeExcludeHint,
+  );
+  const text = rawText.trim();
+  if (!text) return fallback;
+
+  const extract = (tag: string): string => {
+    const regex = new RegExp(
+      `===\\s*${tag}\\s*===\\s*([\\s\\S]*?)(?====\\s*[A-Z_]+\\s*===|$)`,
+      'i',
+    );
+    const match = text.match(regex);
+    return match ? match[1].replace(/^```[\w]*\n?|\n?```$/g, '').trim() : '';
+  };
+
+  const songTitle = extract('SONG_TITLE').replace(/^["'`#*\-\s]+|["'`\s]+$/g, '') || fallback.songTitle;
+  const compatibilityScore = extract('REVIEW_SCORE') || 'AI 가사·테마 검토 완료';
+  const reviewRaw = extract('REVIEW');
+  const compatibilityReview = reviewRaw
+    ? reviewRaw
+        .split('\n')
+        .map((l) => l.trim().replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, '').trim())
+        .filter(Boolean)
+    : fallback.compatibilityReview;
+
+  const genre = extract('GENRE') || fallback.sectionsBreakdown.genre;
+  const structure = extract('STRUCTURE') || fallback.sectionsBreakdown.structure;
+  const vocalStyle = extract('VOCAL') || fallback.sectionsBreakdown.vocalStyle;
+  const instruments = extract('INSTRUMENTS') || fallback.sectionsBreakdown.instruments;
+  const mood = extract('MOOD') || fallback.sectionsBreakdown.mood;
+  const tempoAndMix = extract('TEMPO_MIX') || fallback.sectionsBreakdown.tempoAndMix;
+
+  const structuredPrompt = [
+    `[Genre] ${genre}`,
+    `[Song Structure] ${structure}`,
+    `[Vocal Style] ${vocalStyle}`,
+    `[Instruments] ${instruments}`,
+    `[Mood & Atmosphere] ${mood}`,
+    `[Tempo / Key / Mix] ${tempoAndMix}`,
+  ].join('\n');
+
+  const compactStylePrompt = extract('COMPACT_STYLE') || fallback.compactStylePrompt;
+  const excludePrompt = extract('EXCLUDE') || fallback.excludePrompt;
+  const parsedLyrics = extract('LYRICS');
+  const lyrics = parsedLyrics
+    ? simplifySectionMetaTags(parsedLyrics)
+    : fallback.lyrics;
+
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    songTitle,
+    lyrics,
+    platform,
+    engineUsed,
+    modelLabel,
+    compatibilityScore,
+    compatibilityReview,
+    sectionsBreakdown: {
+      genre,
+      structure,
+      vocalStyle,
+      instruments,
+      mood,
+      tempoAndMix,
+    },
+    structuredPrompt,
+    compactStylePrompt,
+    excludePrompt,
     createdAt: new Date().toLocaleTimeString('ko-KR', {
       hour: '2-digit',
       minute: '2-digit',

@@ -11,6 +11,7 @@ import {
 } from '../data/musicCatalog';
 import {
   CustomSongSection,
+  FinalSunoPromptBundle,
   LyricRequest,
   PromptResult,
   StudioPatch,
@@ -898,10 +899,15 @@ export function generateLocalLyrics(
     '5m': '약 5분 (롱 버전)',
   };
 
+  const refSongLabel =
+    req.referenceSong?.enabled && (req.referenceSong.artist.trim() || req.referenceSong.title.trim())
+      ? [req.referenceSong.artist.trim(), req.referenceSong.title.trim()].filter(Boolean).join(' - ')
+      : '';
+
   return {
     id: createId(),
     sourceTab: 'lyrics',
-    title: `가사 초안 — ${topic}`,
+    title: topic,
     platform,
     engineUsed: 'local',
     stylePrompt: '',
@@ -916,7 +922,7 @@ export function generateLocalLyrics(
     },
     productionNotes: [
       `목표 길이(${lengthLabelMap[req.targetLength]})와 커스텀 곡 구성(${activeSections.length}개 섹션 · 총 ${totalBars}마디${introSection ? ` · 인트로 ${introSection.includeLyrics ? `가사 ${introSection.lineCount}줄 포함` : '연주 전용'}` : ''})에 맞춰 가사만 생성했습니다.`,
-      `${hitFormula ? `히트곡 공식(${hitFormula.label}) · ` : ''}${refDna ? `레퍼런스 DNA(평균 ${refDna.avgSyllables}음절, ${refDna.endingStyle}) · ` : ''}${req.selectedNotes && req.selectedNotes.length > 0 ? `내 작사 노트 ${req.selectedNotes.length}건 · ` : ''}${req.avoidCliches ? `AI 클리셰(${AI_CLICHE_BLACKLIST_KR.length}종) 차단 ON` : '기본 어휘'}을 반영했습니다.`,
+      `${refSongLabel ? `레퍼런스 곡(${refSongLabel}) 스타일 반영 · ` : ''}${hitFormula ? `히트곡 공식(${hitFormula.label}) · ` : ''}${refDna ? `레퍼런스 DNA(평균 ${refDna.avgSyllables}음절) · ` : ''}${req.selectedNotes && req.selectedNotes.length > 0 ? `내 작사 노트 ${req.selectedNotes.length}건 · ` : ''}${req.avoidCliches ? `AI 클리셰(${AI_CLICHE_BLACKLIST_KR.length}종) 차단 ON` : '기본 어휘'}을 반영했습니다.`,
     ],
     extractedPatch: currentPatch,
     createdAt: nowLabel(),
@@ -1690,6 +1696,144 @@ export function generateFromPatchAndLyrics(
         : '가사 메타태그 추가 [OFF]: 대괄호 메타태그를 모두 제거하고 순수 가사 텍스트만 깔끔하게 출력했습니다.',
     ],
     extractedPatch: effectivePatch,
+    createdAt: nowLabel(),
+  };
+}
+
+// ---------- STEP 3: COMPATIBILITY REVIEW & STRUCTURED FINAL PROMPT BUNDLE ----------
+
+export function generateFinalPromptBundleLocal(
+  patch: StudioPatch,
+  rawLyrics: string,
+  platform: TargetPlatform,
+  songTitleHint = '',
+  themeStyleHint = '',
+  themeExcludeHint = '',
+): FinalSunoPromptBundle {
+  const hasLyrics = Boolean(rawLyrics.trim());
+  const wasInstrumentalWithLyrics = hasLyrics && patch.instrumental;
+
+  const effectivePatch: StudioPatch = {
+    ...patch,
+    instrumental: hasLyrics ? false : patch.instrumental,
+    vocals: hasLyrics && patch.vocals.length === 0 ? ['female-soft'] : patch.vocals,
+  };
+
+  const cleanLyrics = hasLyrics
+    ? simplifySectionMetaTags(formatLyricsWithStudioTags(rawLyrics, effectivePatch, true))
+    : '';
+
+  const analysis = analyzeLyricsNuances(cleanLyrics || rawLyrics);
+  const structureTokens = cleanLyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^\[[^\]]+\]$/.test(l));
+  const structureFlow =
+    structureTokens.length > 0
+      ? structureTokens.join(' -> ')
+      : '[Intro] -> [Verse 1] -> [Pre-Chorus] -> [Chorus] -> [Verse 2] -> [Bridge] -> [Final Chorus] -> [Interlude] -> [Outro]';
+
+  const genresEn = getTagEnglish(effectivePatch.genres);
+  const instrumentsEn = getTagEnglish(effectivePatch.instruments);
+  const moodsEn = getTagEnglish(effectivePatch.moods);
+  const vocalsEn = effectivePatch.instrumental
+    ? ['Instrumental only (no vocals)']
+    : getTagEnglish(effectivePatch.vocals);
+  const texturesEn = getTagEnglish(effectivePatch.textures);
+
+  const genreText = genresEn.length > 0 ? genresEn.join(', ') : 'contemporary indie pop';
+  const vocalText = uniqueStrings([
+    ...(vocalsEn.length > 0 ? vocalsEn : ['warm expressive lead vocals']),
+    ...analysis.nuances.filter((n) => /vocal|phrasing|cadence|delivery/i.test(n)),
+  ]).join(', ');
+  const instrumentText =
+    instrumentsEn.length > 0
+      ? instrumentsEn.join(', ')
+      : 'warm piano, clean guitar, balanced rhythm section';
+  const moodText = uniqueStrings([
+    ...(moodsEn.length > 0 ? moodsEn : ['atmospheric emotional']),
+    ...analysis.nuances.filter((n) => !/vocal|phrasing|cadence|delivery/i.test(n)),
+  ]).join(', ');
+  const tempoAndMixText = uniqueStrings([
+    `${effectivePatch.bpm} BPM`,
+    effectivePatch.musicalKey,
+    ...(texturesEn.length > 0 ? texturesEn : ['clean modern studio master']),
+    energyToEnglish(effectivePatch.energy),
+  ]).join(', ');
+
+  const structuredPrompt = [
+    `[Genre] ${genreText}`,
+    `[Song Structure] ${structureFlow}`,
+    `[Vocal Style] ${vocalText}`,
+    `[Instruments] ${instrumentText}`,
+    `[Mood & Atmosphere] ${moodText}`,
+    `[Tempo / Key / Mix] ${tempoAndMixText}`,
+  ].join('\n');
+
+  const computed = buildStylePromptFromPatch(effectivePatch, platform, analysis.nuances);
+  const compactStylePrompt = themeStyleHint.trim()
+    ? uniqueStrings([themeStyleHint.trim(), ...analysis.nuances]).join(', ')
+    : computed.stylePrompt;
+  const excludePrompt = themeExcludeHint.trim() || computed.excludePrompt;
+
+  // Build practical compatibility review between lyrics & theme
+  const reviewNotes: string[] = [];
+  if (wasInstrumentalWithLyrics) {
+    reviewNotes.push(
+      '테마 빌더가 연주곡 모드였으나 1단계 가사가 있어 자동으로 보컬 트랙으로 보정했습니다.',
+    );
+  }
+  if (effectivePatch.genres.length === 0) {
+    reviewNotes.push(
+      '2단계 테마 빌더에서 장르가 미선택 상태여서 가사 정서에 맞는 기본 팝/인디 기반으로 보완했습니다.',
+    );
+  } else {
+    reviewNotes.push(
+      `선택 장르(${getTagLabels(effectivePatch.genres).join(', ')})와 가사 정서(${analysis.detectedMoodText})가 자연스럽게 이어지도록 보컬·분위기 태그를 조율했습니다.`,
+    );
+  }
+  if (hasLyrics) {
+    if (analysis.avgLineLength > 28 && effectivePatch.bpm < 82) {
+      reviewNotes.push(
+        `가사 한 줄 평균 길이(${analysis.avgLineLength}자) 대비 템포(${effectivePatch.bpm} BPM)가 느린 편이라 멜로딕·대화형 호흡 태그를 보강했습니다.`,
+      );
+    } else {
+      reviewNotes.push(
+        `가사 호흡(평균 ${analysis.avgLineLength}자/줄)과 ${effectivePatch.bpm} BPM 템포, ${structureTokens.length || 9}단계 곡 구성의 밸런스가 안정적입니다.`,
+      );
+    }
+  } else {
+    reviewNotes.push('1단계 가사가 비어 있어 2단계 테마 설정을 중심으로 프롬프트를 구성했습니다.');
+  }
+
+  const firstLyricLine = cleanLyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => Boolean(l) && !/^\[.*\]$/.test(l));
+  const songTitle =
+    songTitleHint.replace(/^가사\s*초안\s*[-—:]\s*/i, '').trim() ||
+    (firstLyricLine ? firstLyricLine.slice(0, 22).trim() : '') ||
+    `${getTagLabels(effectivePatch.genres)[0] || '커스텀'} 새 트랙`;
+
+  return {
+    id: createId(),
+    songTitle,
+    lyrics: cleanLyrics,
+    platform,
+    engineUsed: 'local',
+    compatibilityScore: wasInstrumentalWithLyrics || effectivePatch.genres.length === 0 ? '자동 보정 완료' : '가사·테마 궁합 양호',
+    compatibilityReview: reviewNotes,
+    sectionsBreakdown: {
+      genre: genreText,
+      structure: structureFlow,
+      vocalStyle: vocalText,
+      instruments: instrumentText,
+      mood: moodText,
+      tempoAndMix: tempoAndMixText,
+    },
+    structuredPrompt,
+    compactStylePrompt,
+    excludePrompt,
     createdAt: nowLabel(),
   };
 }

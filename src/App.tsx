@@ -17,35 +17,36 @@ import { PatchBuilderPanel } from './components/PatchBuilderPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { VibePromptPanel } from './components/VibePromptPanel';
 import { WebAiBridgeModal } from './components/WebAiBridgeModal';
-import { DEFAULT_PATCH } from './data/musicCatalog';
+import { EMPTY_PATCH } from './data/musicCatalog';
 import {
   buildAvailableModelList,
   fetchAgyStatus,
+  generateFinalBundleWithAgyCli,
   generateWithAgyCli,
 } from './engine/agyGenerator';
 import {
-  generateLyricStudioWithGemini,
+  generateFinalBundleWithGemini,
   generateLyricsWithGemini,
   generatePatchWithGemini,
   generateVibeWithGemini,
 } from './engine/geminiGenerator';
 import {
   buildStylePromptFromPatch,
+  generateFinalPromptBundleLocal,
   generateFromPatch,
-  generateFromPatchAndLyrics,
   generateFromVibe,
   generateLocalLyrics,
 } from './engine/localGenerator';
 import { analyzeLyricStyleDna } from './engine/lyricDnaAnalyzer';
 import {
   WebAiDraftContext,
-  buildMasterPromptForLyricStudio,
   buildMasterPromptForLyrics,
   buildMasterPromptForPatch,
   buildMasterPromptForVibe,
 } from './engine/webAiBridge';
 import {
   AgyStatus,
+  FinalSunoPromptBundle,
   LyricRequest,
   MenuTab,
   ModelOption,
@@ -68,7 +69,7 @@ const PIPELINE_CHANNELS: Array<{
 }> = [
   { id: 'lyrics', step: 1, label: '1. 가사 생성', icon: <FileText size={15} className="channel-icon" /> },
   { id: 'builder', step: 2, label: '2. 테마 빌더', icon: <SlidersHorizontal size={15} className="channel-icon" /> },
-  { id: 'lyric-studio', step: 3, label: '3. Suno AI 프롬프트', icon: <FileAudio size={15} className="channel-icon" /> },
+  { id: 'lyric-studio', step: 3, label: '3. 프롬프트 생성', icon: <FileAudio size={15} className="channel-icon" /> },
 ];
 
 const EXTRA_CHANNEL: {
@@ -84,11 +85,15 @@ const EXTRA_CHANNEL: {
 export default function App() {
   const [activeTab, setActiveTab] = useState<MenuTab>('lyrics');
   const [platform, setPlatform] = useState<TargetPlatform>('suno');
-  const [studioPatch, setStudioPatch] = useState<StudioPatch>(DEFAULT_PATCH);
+  const [studioPatch, setStudioPatch] = useState<StudioPatch>(EMPTY_PATCH);
   const [customLyrics, setCustomLyrics] = useState('');
-  const [finalStyleOverride, setFinalStyleOverride] = useState('');
-  const [finalExcludeOverride, setFinalExcludeOverride] = useState('');
   const [resetVersion, setResetVersion] = useState(0);
+
+  // Separate per-stage output results so Stage 1 lyrics and Stage 2 theme prompts never overwrite each other
+  const [lyricsResult, setLyricsResult] = useState<PromptResult | null>(null);
+  const [builderResult, setBuilderResult] = useState<PromptResult | null>(null);
+  const [vibeResult, setVibeResult] = useState<PromptResult | null>(null);
+  const [finalBundle, setFinalBundle] = useState<FinalSunoPromptBundle | null>(null);
 
   const [apiKey, setApiKey] = useState<string>(() => {
     try {
@@ -116,7 +121,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [webAiContext, setWebAiContext] = useState<WebAiDraftContext | null>(null);
 
-  const [result, setResult] = useState<PromptResult | null>(null);
   const [history, setHistory] = useState<PromptResult[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_HISTORY);
@@ -148,6 +152,14 @@ export default function App() {
     [availableModels, selectedModelId],
   );
 
+  // Active monitor result strictly tied to current stage
+  const currentMonitorResult: PromptResult | null = useMemo(() => {
+    if (activeTab === 'lyrics') return lyricsResult;
+    if (activeTab === 'builder') return builderResult;
+    if (activeTab === 'vibe') return vibeResult;
+    return null;
+  }, [activeTab, lyricsResult, builderResult, vibeResult]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -155,23 +167,26 @@ export default function App() {
     }, 2400);
   }, []);
 
-  const refreshAgyStatus = useCallback(async (notify = false) => {
-    setIsCheckingAgy(true);
-    const status = await fetchAgyStatus();
-    setAgyStatus(status);
-    setIsCheckingAgy(false);
-    if (notify) {
-      if (status.installed && status.loggedIn) {
-        showToast(
-          `Antigravity CLI 연결 확인 (${status.models.length || 4}개 모델 사용 가능)`,
-        );
-      } else if (status.installed) {
-        showToast('agy CLI는 설치되어 있으나 agy login 이 필요합니다');
-      } else {
-        showToast('PC에서 agy CLI가 감지되지 않았습니다');
+  const refreshAgyStatus = useCallback(
+    async (notify = false) => {
+      setIsCheckingAgy(true);
+      const status = await fetchAgyStatus();
+      setAgyStatus(status);
+      setIsCheckingAgy(false);
+      if (notify) {
+        if (status.installed && status.loggedIn) {
+          showToast(
+            `Antigravity CLI 연결 확인 (${status.models.length || 4}개 모델 사용 가능)`,
+          );
+        } else if (status.installed) {
+          showToast('agy CLI는 설치되어 있으나 agy login 이 필요합니다');
+        } else {
+          showToast('PC에서 agy CLI가 감지되지 않았습니다');
+        }
       }
-    }
-  }, [showToast]);
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     void refreshAgyStatus(false);
@@ -207,29 +222,51 @@ export default function App() {
 
   const handlePatchChange = (nextPatch: StudioPatch) => {
     setStudioPatch(nextPatch);
-    setFinalStyleOverride('');
-    setFinalExcludeOverride('');
   };
 
   const handlePlatformChange = (nextPlatform: TargetPlatform) => {
     setPlatform(nextPlatform);
-    setFinalStyleOverride('');
-    setFinalExcludeOverride('');
-    setResult((prev) => {
+    setBuilderResult((prev) => {
       if (!prev || prev.platform === nextPlatform) return prev;
       if (prev.engineUsed === 'local' && prev.extractedPatch) {
         const { stylePrompt, excludePrompt } = buildStylePromptFromPatch(
           prev.extractedPatch,
           nextPlatform,
         );
-        return {
-          ...prev,
-          platform: nextPlatform,
-          stylePrompt: prev.sourceTab === 'lyrics' ? '' : stylePrompt,
-          excludePrompt: prev.sourceTab === 'lyrics' ? '' : excludePrompt,
-        };
+        return { ...prev, platform: nextPlatform, stylePrompt, excludePrompt };
       }
       return prev;
+    });
+    setVibeResult((prev) => {
+      if (!prev || prev.platform === nextPlatform) return prev;
+      if (prev.engineUsed === 'local' && prev.extractedPatch) {
+        const { stylePrompt, excludePrompt } = buildStylePromptFromPatch(
+          prev.extractedPatch,
+          nextPlatform,
+        );
+        return { ...prev, platform: nextPlatform, stylePrompt, excludePrompt };
+      }
+      return prev;
+    });
+    setFinalBundle((prev) => {
+      if (!prev || prev.platform === nextPlatform) return prev;
+      const { stylePrompt, excludePrompt } = buildStylePromptFromPatch(
+        {
+          ...studioPatch,
+          instrumental: customLyrics.trim() ? false : studioPatch.instrumental,
+          vocals:
+            customLyrics.trim() && studioPatch.vocals.length === 0
+              ? ['female-soft']
+              : studioPatch.vocals,
+        },
+        nextPlatform,
+      );
+      return {
+        ...prev,
+        platform: nextPlatform,
+        compactStylePrompt: stylePrompt,
+        excludePrompt,
+      };
     });
   };
 
@@ -255,40 +292,52 @@ export default function App() {
       ...next,
       originalLyrics: next.originalLyrics ?? next.lyrics,
     };
-    setResult(withOriginal);
-    // Keep Stage 1 generated lyrics synced for Stage 2 -> Stage 3 pipeline
-    if (withOriginal.sourceTab === 'lyrics' && withOriginal.lyrics.trim()) {
-      setCustomLyrics(withOriginal.lyrics);
+
+    if (withOriginal.sourceTab === 'lyrics') {
+      setLyricsResult(withOriginal);
+      if (withOriginal.lyrics.trim()) {
+        setCustomLyrics(withOriginal.lyrics);
+      }
+    } else if (withOriginal.sourceTab === 'builder') {
+      setBuilderResult(withOriginal);
+    } else if (withOriginal.sourceTab === 'vibe') {
+      setVibeResult(withOriginal);
     }
-    // Keep Stage 2 / Stage 3 generated style prompts synced into Stage 3 Export Desk
-    if (
-      (withOriginal.sourceTab === 'builder' || withOriginal.sourceTab === 'lyric-studio') &&
-      withOriginal.stylePrompt.trim()
-    ) {
-      setFinalStyleOverride(withOriginal.stylePrompt);
-      setFinalExcludeOverride(withOriginal.excludePrompt);
-    }
+
     setHistory((prev) =>
       [withOriginal, ...prev.filter((item) => item.id !== withOriginal.id)].slice(0, 12),
     );
   };
 
   const handleUpdateResultLyrics = (nextLyrics: string) => {
-    setResult((prev) => {
-      if (!prev) return prev;
-      const updated: PromptResult = {
-        ...prev,
-        originalLyrics: prev.originalLyrics ?? prev.lyrics,
-        lyrics: nextLyrics,
-      };
-      if (updated.sourceTab === 'lyrics' || updated.sourceTab === 'lyric-studio') {
+    if (activeTab === 'lyrics') {
+      setLyricsResult((prev) => {
+        if (!prev) return prev;
+        const updated: PromptResult = {
+          ...prev,
+          originalLyrics: prev.originalLyrics ?? prev.lyrics,
+          lyrics: nextLyrics,
+        };
         setCustomLyrics(nextLyrics);
-      }
-      setHistory((hist) =>
-        hist.map((item) => (item.id === updated.id ? updated : item)),
-      );
-      return updated;
-    });
+        setHistory((hist) =>
+          hist.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return updated;
+      });
+    } else if (activeTab === 'vibe') {
+      setVibeResult((prev) => {
+        if (!prev) return prev;
+        const updated: PromptResult = {
+          ...prev,
+          originalLyrics: prev.originalLyrics ?? prev.lyrics,
+          lyrics: nextLyrics,
+        };
+        setHistory((hist) =>
+          hist.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return updated;
+      });
+    }
   };
 
   const runWithSelectedModel = async (
@@ -358,7 +407,7 @@ export default function App() {
     commitResult(localRunner());
   };
 
-  // Step 1 handler: Lyrics Generation
+  // Step 1 handler: Lyrics Generation (only writes to lyricsResult)
   const handleGenerateLyrics = (req: LyricRequest, variationSeed: number) => {
     void runWithSelectedModel(
       (modelId, modelLabel) =>
@@ -368,7 +417,7 @@ export default function App() {
     );
   };
 
-  // Menu 2 handler
+  // Extra tab handler: Vibe Phrase
   const handleGenerateVibe = (phrase: string, forceInstrumental: boolean) => {
     const localResult = generateFromVibe(phrase, platform, forceInstrumental);
     void runWithSelectedModel(
@@ -393,7 +442,7 @@ export default function App() {
     );
   };
 
-  // Menu 3 handler
+  // Step 2 handler: Theme Builder (only writes to builderResult)
   const handleGeneratePatch = (customNote: string) => {
     void runWithSelectedModel(
       (modelId, modelLabel) =>
@@ -403,49 +452,97 @@ export default function App() {
     );
   };
 
-  // Step 3 handler: Refine Final Suno AI Prompt with selected model
-  const handleRefineFinalSuno = () => {
-    if (!customLyrics.trim()) {
-      handleGeneratePatch('');
+  // Step 3 handler: Review Lyrics + Theme compatibility & Generate Final Structured Prompt Bundle
+  const handleGenerateFinalPrompt = async () => {
+    setError(null);
+    const titleHint = lyricsResult?.title || '';
+    const themeStyleHint = builderResult?.stylePrompt || '';
+    const themeExcludeHint = builderResult?.excludePrompt || '';
+
+    const runLocal = () =>
+      generateFinalPromptBundleLocal(
+        studioPatch,
+        customLyrics,
+        platform,
+        titleHint,
+        themeStyleHint,
+        themeExcludeHint,
+      );
+
+    if (selectedModel.provider === 'agy') {
+      if (!(agyStatus.installed && agyStatus.loggedIn)) {
+        setError(
+          'Antigravity CLI 로그인이 필요해 로컬 엔진으로 검토 및 최종 프롬프트를 생성했습니다.',
+        );
+        setFinalBundle(runLocal());
+        return;
+      }
+      setIsLoading(true);
+      try {
+        const res = await generateFinalBundleWithAgyCli(
+          selectedModel.apiModelId || 'gemini-helium',
+          selectedModel.label,
+          studioPatch,
+          customLyrics,
+          platform,
+          titleHint,
+          themeStyleHint,
+          themeExcludeHint,
+        );
+        setFinalBundle(res);
+        showToast('가사·테마 검토 및 최종 프롬프트 생성 완료');
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Antigravity CLI 호출 중 오류가 발생했습니다.';
+        setError(`${selectedModel.label} 호출 실패(${message}). 로컬 엔진으로 대체 생성했습니다.`);
+        setFinalBundle(runLocal());
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
-    void runWithSelectedModel(
-      (modelId, modelLabel) =>
-        generateLyricStudioWithGemini(
+
+    if (selectedModel.provider === 'gemini') {
+      if (!apiKey.trim()) {
+        setError('Gemini API 키가 미입력 상태여서 로컬 엔진으로 검토·생성했습니다.');
+        setFinalBundle(runLocal());
+        return;
+      }
+      setIsLoading(true);
+      try {
+        const res = await generateFinalBundleWithGemini(
           apiKey,
-          modelId,
-          modelLabel,
+          selectedModel.apiModelId || 'gemini-2.5-flash',
+          selectedModel.label,
           studioPatch,
           customLyrics,
           platform,
-          true,
-          '',
-        ),
-      () =>
-        buildMasterPromptForLyricStudio(
-          studioPatch,
-          customLyrics,
-          platform,
-          true,
-          '',
-        ),
-      () =>
-        generateFromPatchAndLyrics(
-          studioPatch,
-          customLyrics,
-          platform,
-          true,
-          '',
-        ),
-    );
+          titleHint,
+          themeStyleHint,
+          themeExcludeHint,
+        );
+        setFinalBundle(res);
+        showToast('가사·테마 검토 및 최종 프롬프트 생성 완료');
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Gemini API 호출 중 오류가 발생했습니다.';
+        setError(`${selectedModel.label} 호출 실패(${message}). 로컬 엔진으로 대체 생성했습니다.`);
+        setFinalBundle(runLocal());
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    setFinalBundle(runLocal());
+    showToast('가사·테마 궁합 검토 및 최종 프롬프트 생성 완료');
   };
 
-  // Menu 1 Web AI handler
+  // Web AI bridge handlers
   const handleWebAiLyrics = (req: LyricRequest) => {
     setWebAiContext(buildMasterPromptForLyrics(req, platform));
   };
 
-  // Menu 2 Web AI handler
   const handleWebAiVibe = (phrase: string, forceInstrumental: boolean) => {
     const localPreview = generateFromVibe(phrase, platform, forceInstrumental);
     setWebAiContext(
@@ -458,7 +555,6 @@ export default function App() {
     );
   };
 
-  // Menu 3 Web AI handler
   const handleWebAiPatch = (customNote: string) => {
     setWebAiContext(buildMasterPromptForPatch(studioPatch, platform, customNote));
   };
@@ -496,32 +592,33 @@ export default function App() {
     [showToast],
   );
 
-  // Full workspace reset (preserves API key, selected model, saved notes, and history)
+  // Full clean reset: all inputs blank (placeholders only), all selections cleared, all results cleared
   const handleResetAll = () => {
-    setStudioPatch(DEFAULT_PATCH);
+    setStudioPatch(EMPTY_PATCH);
     setCustomLyrics('');
-    setFinalStyleOverride('');
-    setFinalExcludeOverride('');
-    setResult(null);
+    setLyricsResult(null);
+    setBuilderResult(null);
+    setVibeResult(null);
+    setFinalBundle(null);
     setError(null);
     setWebAiContext(null);
     setResetVersion((v) => v + 1);
     setActiveTab('lyrics');
-    showToast('모든 입력과 결과를 초기 상태로 리셋했습니다');
+    showToast('모든 입력칸과 선택 항목을 깨끗하게 초기화했습니다');
   };
 
   // Pipeline Bridge: Step 1 -> Step 2 (Theme Builder)
   const handleProceedToBuilder = (lyrics: string) => {
     if (lyrics.trim()) setCustomLyrics(lyrics);
     setActiveTab('builder');
-    showToast('가사가 연동되었습니다. 2단계 테마 빌더에서 장르·악기·보컬을 선택하세요');
+    showToast('가사가 유지됩니다. 2단계 테마 빌더에서 장르·악기·보컬을 선택하세요');
   };
 
-  // Pipeline Bridge: Step 2 -> Step 3 (Suno AI Prompt)
+  // Pipeline Bridge: Step 2 -> Step 3 (Prompt Generation)
   const handleProceedToSunoPrompt = (lyrics?: string) => {
     if (lyrics && lyrics.trim()) setCustomLyrics(lyrics);
     setActiveTab('lyric-studio');
-    showToast('3단계 Suno AI 최종 프롬프트 결과 화면으로 이동했습니다');
+    showToast('3단계 프롬프트 생성으로 이동했습니다');
   };
 
   // Bridge: Vibe -> Step 2 (Theme Builder)
@@ -534,7 +631,9 @@ export default function App() {
   const patchCount =
     studioPatch.genres.length +
     studioPatch.instruments.length +
-    studioPatch.moods.length;
+    studioPatch.moods.length +
+    studioPatch.vocals.length +
+    studioPatch.textures.length;
 
   const customLyricsLineCount = customLyrics
     .split('\n')
@@ -591,7 +690,7 @@ export default function App() {
               type="button"
               className="engine-pill reset-pill-btn"
               onClick={handleResetAll}
-              title="현재 작업 중인 가사·테마·결과를 초기 상태로 리셋합니다"
+              title="모든 입력칸과 선택 항목, 생성 결과를 초기 상태로 리셋합니다"
             >
               <RotateCcw size={14} />
               <span>리셋</span>
@@ -655,29 +754,41 @@ export default function App() {
               customLyrics={customLyrics}
               platform={platform}
               onChangePlatform={handlePlatformChange}
-              finalStyleOverride={finalStyleOverride}
-              finalExcludeOverride={finalExcludeOverride}
+              finalBundle={finalBundle}
+              onGenerateFinalPrompt={() => void handleGenerateFinalPrompt()}
+              onUpdateSongTitle={(nextTitle) =>
+                setFinalBundle((prev) => (prev ? { ...prev, songTitle: nextTitle } : prev))
+              }
               activeModelLabel={selectedModel.label}
-              onRefineWithAi={handleRefineFinalSuno}
               onGoToBuilder={() => setActiveTab('builder')}
               onGoToLyrics={() => setActiveTab('lyrics')}
               onNotify={showToast}
               isLoading={isLoading}
+              error={error}
             />
           )}
         </div>
 
         {activeTab !== 'lyric-studio' && (
           <OutputMonitor
-            result={result}
+            result={currentMonitorResult}
             platform={platform}
             onChangePlatform={handlePlatformChange}
             isLoading={isLoading}
             error={error}
             history={history}
             onSelectHistory={(item) => {
-              setResult(item);
               setPlatform(item.platform);
+              if (item.sourceTab === 'lyrics') {
+                setLyricsResult(item);
+                setActiveTab('lyrics');
+              } else if (item.sourceTab === 'builder') {
+                setBuilderResult(item);
+                setActiveTab('builder');
+              } else if (item.sourceTab === 'vibe') {
+                setVibeResult(item);
+                setActiveTab('vibe');
+              }
             }}
             onClearHistory={() => {
               setHistory([]);

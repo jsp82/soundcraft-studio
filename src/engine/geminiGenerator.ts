@@ -8,12 +8,17 @@ import {
   getTagLabels,
 } from '../data/musicCatalog';
 import {
+  FinalSunoPromptBundle,
   LyricRequest,
   MenuTab,
   PromptResult,
   StudioPatch,
   TargetPlatform,
 } from '../types/music';
+import {
+  buildMasterPromptForFinalBundle,
+  parseFinalBundleResponse,
+} from './webAiBridge';
 
 interface GeminiMusicPayload {
   title: string;
@@ -180,6 +185,10 @@ export async function generateLyricsWithGemini(
   const clicheRule = req.avoidCliches
     ? `- AVOID AI CLICHÉS strictly (never use: ${AI_CLICHE_BLACKLIST_KR.join(', ')}, "shadows fade", "rise from the ashes", "neon lights"); prefer grounded everyday Korean imagery and natural singable rhythm.`
     : '';
+  const refSongRule =
+    req.referenceSong?.enabled && (req.referenceSong.artist.trim() || req.referenceSong.title.trim())
+      ? `\n- Reference song to study structure & lyric style (ENABLED): "${[req.referenceSong.artist.trim(), req.referenceSong.title.trim()].filter(Boolean).join(' - ')}" — emulate its structural pacing, syllable rhythm, and lyrical sensibility ONLY; never copy any actual lines or copyrighted lyrics.`
+      : '';
   const dnaRule = req.referenceDna
     ? `\n${req.referenceDna.promptDirective}`
     : '';
@@ -199,7 +208,7 @@ export async function generateLyricsWithGemini(
 - Lyric techniques: ${techniquesDesc || 'Natural imagery and rhythm'}
 - Perspective: ${req.perspective} | Speech tone: ${req.speechTone}
 ${hitFormula ? `- Hit songwriting formula: ${hitFormula.label} — ${hitFormula.blueprintPrompt}` : ''}
-${clicheRule}${dnaRule}${notesRule}
+${clicheRule}${refSongRule}${dnaRule}${notesRule}
 - Exact section structure (follow strictly including Intro lyrics toggle, exact line counts, and bar counts):
 ${customSectionSpec}
 - IMPORTANT: Write distinct, evolved lyrics for the Final Chorus/Hook so it differs from the earlier Chorus/Hook(s). Do NOT write lyric lines for any section marked "Instrumental ONLY". Never copy phrases from any reference lyrics.`;
@@ -289,57 +298,45 @@ export async function generatePatchWithGemini(
   );
 }
 
-export async function generateLyricStudioWithGemini(
+export async function generateFinalBundleWithGemini(
   apiKey: string,
   modelId: string,
   modelLabel: string,
   patch: StudioPatch,
   rawLyrics: string,
   platform: TargetPlatform,
-  includeMetaTags: boolean,
-  customDirective: string,
-): Promise<PromptResult> {
-  const prompt = `Task: Fuse the user's selected musical arrangement with their custom lyrics to generate the ultimate ${platform.toUpperCase()} Style Prompt and final lyrics output.
-Selected Studio Patch:
-- Genres: ${getTagLabels(patch.genres).join(', ') || 'Match lyrics'}
-- Instruments: ${getTagLabels(patch.instruments).join(', ') || 'Match genre'}
-- Moods: ${getTagLabels(patch.moods).join(', ') || 'Match lyrics'}
-- Vocals: ${getTagLabels(patch.vocals).join(', ') || 'Expressive vocal suited to lyrics'}
-- Production texture: ${getTagLabels(patch.textures).join(', ') || 'Studio master'}
-- Tempo: ${patch.bpm} BPM | Key: ${patch.musicalKey} | Energy: ${patch.energy}
-- Extra directive: ${customDirective || 'None'}
-- Meta-tags in lyrics: ${
-    includeMetaTags
-      ? 'INCLUDE META-TAGS (keep every word of the user lyrics intact and add fitting [Intro], [Verse], [Chorus], [Instrumental Interlude], [Bridge], [Outro] vocal/instrument cue brackets)'
-      : 'NO META-TAGS (strip all square-bracket [Intro]/[Verse]/[Chorus]/[Outro] tags and output ONLY clean pure lyrics separated by blank lines)'
-  }
-
-User's Custom Lyrics:
-"""
-${rawLyrics}
-"""`;
-
-  const payload = await callGemini(apiKey, modelId, prompt);
-  if (!includeMetaTags && payload.lyrics) {
-    payload.lyrics = payload.lyrics
-      .split('\n')
-      .filter((line) => !/^\s*\[.*\]\s*$/.test(line))
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-  }
-  return buildResult(
-    'lyric-studio',
-    platform,
-    payload,
-    {
-      bpm: patch.bpm,
-      key: patch.musicalKey,
-      genreLabels: getTagLabels(patch.genres),
-      moodLabels: getTagLabels(patch.moods),
-      vocalLabel: getTagLabels(patch.vocals).join(', ') || '맞춤 보컬',
-    },
-    modelLabel,
+  songTitleHint = '',
+  themeStyleHint = '',
+  themeExcludeHint = '',
+): Promise<FinalSunoPromptBundle> {
+  const ai = new GoogleGenAI({ apiKey });
+  const prompt = buildMasterPromptForFinalBundle(
     patch,
+    rawLyrics,
+    platform,
+    songTitleHint,
+    themeStyleHint,
+  );
+  const response = await ai.models.generateContent({
+    model: modelId || 'gemini-2.5-flash',
+    contents: prompt,
+    config: {
+      temperature: 0.75,
+    },
+  });
+  const text = response.text;
+  if (!text) {
+    throw new Error('Gemini API로부터 빈 응답을 받았습니다.');
+  }
+  return parseFinalBundleResponse(
+    text,
+    patch,
+    rawLyrics,
+    platform,
+    'gemini',
+    modelLabel,
+    songTitleHint,
+    themeStyleHint,
+    themeExcludeHint,
   );
 }

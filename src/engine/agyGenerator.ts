@@ -1,5 +1,17 @@
-import { AgyStatus, ModelOption, PromptResult } from '../types/music';
-import { WebAiDraftContext, parseWebAiResponse } from './webAiBridge';
+import {
+  AgyStatus,
+  FinalSunoPromptBundle,
+  ModelOption,
+  PromptResult,
+  StudioPatch,
+  TargetPlatform,
+} from '../types/music';
+import {
+  WebAiDraftContext,
+  buildMasterPromptForFinalBundle,
+  parseFinalBundleResponse,
+  parseWebAiResponse,
+} from './webAiBridge';
 
 export const STATIC_MODEL_OPTIONS: ModelOption[] = [
   {
@@ -170,4 +182,49 @@ export async function generateWithAgyCli(
     engineUsed: 'agy',
     modelLabel,
   };
+}
+
+export async function generateFinalBundleWithAgyCli(
+  modelId: string,
+  modelLabel: string,
+  patch: StudioPatch,
+  rawLyrics: string,
+  platform: TargetPlatform,
+  songTitleHint = '',
+  themeStyleHint = '',
+  themeExcludeHint = '',
+): Promise<FinalSunoPromptBundle> {
+  const prompt = buildMasterPromptForFinalBundle(
+    patch,
+    rawLyrics,
+    platform,
+    songTitleHint,
+    themeStyleHint,
+  );
+
+  const res = await fetch('/api/agy/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: modelId,
+      prompt,
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+  if (!res.ok || !data.text) {
+    throw new Error(data.error || 'Antigravity CLI(agy) 호출에 실패했습니다.');
+  }
+
+  return parseFinalBundleResponse(
+    data.text,
+    patch,
+    rawLyrics,
+    platform,
+    'agy',
+    modelLabel,
+    songTitleHint,
+    themeStyleHint,
+    themeExcludeHint,
+  );
 }

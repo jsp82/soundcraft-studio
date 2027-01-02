@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
   Copy,
   FileText,
   Loader2,
@@ -8,26 +10,22 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { getTagLabels } from '../data/musicCatalog';
-import {
-  buildStylePromptFromPatch,
-  formatLyricsWithStudioTags,
-  simplifySectionMetaTags,
-} from '../engine/localGenerator';
-import { StudioPatch, TargetPlatform } from '../types/music';
+import { FinalSunoPromptBundle, StudioPatch, TargetPlatform } from '../types/music';
 
 interface LyricStudioPanelProps {
   patch: StudioPatch;
   customLyrics: string;
   platform: TargetPlatform;
   onChangePlatform: (next: TargetPlatform) => void;
-  finalStyleOverride: string;
-  finalExcludeOverride: string;
+  finalBundle: FinalSunoPromptBundle | null;
+  onGenerateFinalPrompt: () => void;
+  onUpdateSongTitle: (title: string) => void;
   activeModelLabel: string;
-  onRefineWithAi: () => void;
   onGoToBuilder: () => void;
   onGoToLyrics: () => void;
   onNotify: (msg: string) => void;
   isLoading: boolean;
+  error: string | null;
 }
 
 export const LyricStudioPanel: React.FC<LyricStudioPanelProps> = ({
@@ -35,48 +33,31 @@ export const LyricStudioPanel: React.FC<LyricStudioPanelProps> = ({
   customLyrics,
   platform,
   onChangePlatform,
-  finalStyleOverride,
-  finalExcludeOverride,
+  finalBundle,
+  onGenerateFinalPrompt,
+  onUpdateSongTitle,
   activeModelLabel,
-  onRefineWithAi,
   onGoToBuilder,
   onGoToLyrics,
   onNotify,
   isLoading,
+  error,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const effectivePatch: StudioPatch = useMemo(
-    () => ({
-      ...patch,
-      instrumental: customLyrics.trim() ? false : patch.instrumental,
-      vocals:
-        customLyrics.trim() && patch.vocals.length === 0
-          ? ['female-soft']
-          : patch.vocals,
-    }),
-    [patch, customLyrics],
-  );
+  const genreLabels = getTagLabels(patch.genres);
+  const vocalLabels = patch.instrumental ? ['연주곡'] : getTagLabels(patch.vocals);
+  const lyricLineCount = customLyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => Boolean(l) && !/^\[.*\]$/.test(l)).length;
+  const themeTagCount =
+    patch.genres.length +
+    patch.instruments.length +
+    patch.moods.length +
+    patch.vocals.length +
+    patch.textures.length;
 
-  const computedPrompts = useMemo(
-    () => buildStylePromptFromPatch(effectivePatch, platform),
-    [effectivePatch, platform],
-  );
-
-  const finalStylePrompt = finalStyleOverride.trim() || computedPrompts.stylePrompt;
-  const finalExcludePrompt = finalExcludeOverride.trim() || computedPrompts.excludePrompt;
-
-  // Clean structure-only meta-tags: [Intro], [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Interlude], [Outro]
-  const cleanStructuredLyrics = useMemo(() => {
-    if (!customLyrics.trim()) return '';
-    const structured = formatLyricsWithStudioTags(customLyrics, effectivePatch, true);
-    return simplifySectionMetaTags(structured);
-  }, [customLyrics, effectivePatch]);
-
-  const genreLabels = getTagLabels(effectivePatch.genres);
-  const vocalLabels = effectivePatch.instrumental
-    ? ['연주곡']
-    : getTagLabels(effectivePatch.vocals);
   const maxGuide = platform === 'suno' ? 1000 : 800;
 
   const handleCopy = async (text: string, key: string, label: string) => {
@@ -94,28 +75,33 @@ export const LyricStudioPanel: React.FC<LyricStudioPanelProps> = ({
     }
   };
 
-  const handleCopyBundle = () => {
-    const bundle = [
-      `[${platform.toUpperCase()} FINAL STYLE PROMPT]`,
-      finalStylePrompt,
-      finalExcludePrompt ? `\n[EXCLUDE STYLES]\n${finalExcludePrompt}` : '',
-      cleanStructuredLyrics ? `\n[LYRICS]\n${cleanStructuredLyrics}` : '',
+  const handleCopyAll = () => {
+    if (!finalBundle) return;
+    const allText = [
+      `[노래 제목]\n${finalBundle.songTitle}`,
+      finalBundle.lyrics ? `\n[가사]\n${finalBundle.lyrics}` : '',
+      `\n[구분 프롬프트]\n${finalBundle.structuredPrompt}`,
+      `\n[${finalBundle.platform.toUpperCase()} STYLE PROMPT]\n${finalBundle.compactStylePrompt}`,
+      finalBundle.excludePrompt ? `\n[EXCLUDE STYLES]\n${finalBundle.excludePrompt}` : '',
     ]
       .filter(Boolean)
       .join('\n');
-    void handleCopy(bundle, 'all', '최종 프롬프트 & 가사 전체');
+    void handleCopy(allText, 'all', '제목·가사·프롬프트 전체');
   };
 
   return (
-    <section className="export-desk" aria-label="3단계 Suno AI 최종 프롬프트 결과">
-      {/* Compact Header Bar */}
+    <section className="export-desk" aria-label="3단계 최종 프롬프트 생성">
+      {/* Header & Primary Action Bar */}
       <div className="export-desk-head">
         <div>
-          <h2 className="export-desk-title">3. Suno AI 최종 프롬프트 결과</h2>
+          <h2 className="export-desk-title">3. 프롬프트 생성</h2>
           <div className="meta-badges" style={{ marginTop: 6 }}>
-            <span className="meta-chip highlight">{platform.toUpperCase()} READY</span>
-            <span className="meta-chip">{effectivePatch.bpm} BPM</span>
-            <span className="meta-chip">{effectivePatch.musicalKey}</span>
+            <span className="meta-chip highlight">
+              1단계 가사 {lyricLineCount > 0 ? `${lyricLineCount}줄 준비됨` : '미작성'}
+            </span>
+            <span className="meta-chip">
+              2단계 테마 {themeTagCount}개 · {patch.bpm} BPM · {patch.musicalKey}
+            </span>
             {genreLabels.map((g) => (
               <span key={g} className="meta-chip">
                 {g}
@@ -149,122 +135,249 @@ export const LyricStudioPanel: React.FC<LyricStudioPanelProps> = ({
 
           <button type="button" className="monitor-action-btn compact" onClick={onGoToLyrics}>
             <FileText size={14} />
-            1. 가사 수정
+            1. 가사 보기
           </button>
           <button type="button" className="monitor-action-btn compact" onClick={onGoToBuilder}>
             <SlidersHorizontal size={14} />
-            2. 테마 수정
+            2. 테마 보기
           </button>
           <button
             type="button"
-            className="monitor-action-btn compact"
+            className="btn-primary"
+            style={{ minHeight: 38, padding: '0 16px', fontSize: 13.5 }}
             disabled={isLoading}
-            onClick={onRefineWithAi}
-            title={`현재 선택 모델(${activeModelLabel})로 최종 프롬프트 다듬기`}
+            onClick={onGenerateFinalPrompt}
+            title={`현재 모델(${activeModelLabel})로 가사·테마 궁합 검토 후 최종 프롬프트 생성`}
           >
-            {isLoading ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-            AI로 최종 다듬기
+            {isLoading ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}
+            {isLoading ? '가사·테마 검토 및 생성 중...' : '프롬프트 생성'}
           </button>
-          <button
-            type="button"
-            className="monitor-action-btn compact primary"
-            onClick={handleCopyBundle}
-          >
-            {copiedKey === 'all' ? <Check size={14} /> : <Copy size={14} />}
-            전체 복사
-          </button>
+          {finalBundle && (
+            <button
+              type="button"
+              className="monitor-action-btn compact primary"
+              onClick={handleCopyAll}
+            >
+              {copiedKey === 'all' ? <Check size={14} /> : <Copy size={14} />}
+              전체 복사
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Block 1: Final Style Prompt & Exclude Styles */}
-      <div className="export-prompt-grid">
-        <section className="output-block" aria-label="최종 스타일 프롬프트">
-          <div className="output-block-head">
-            <span className="output-block-label">
-              최종 프롬프트 — Style Prompt ({platform.toUpperCase()})
-            </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span
-                className={`char-meter ${finalStylePrompt.length > 200 && platform === 'suno' ? 'warn' : ''}`}
-              >
-                {finalStylePrompt.length} / {maxGuide}자
-              </span>
-              <button
-                type="button"
-                className={`copy-mini-btn ${copiedKey === 'style' ? 'copied' : ''}`}
-                onClick={() => void handleCopy(finalStylePrompt, 'style', '최종 프롬프트')}
-              >
-                {copiedKey === 'style' ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === 'style' ? '복사됨' : '복사'}
-              </button>
-            </div>
-          </div>
-          <pre className="output-code">{finalStylePrompt}</pre>
-        </section>
+      {error && (
+        <div className="monitor-error" role="alert">
+          <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>{error}</span>
+        </div>
+      )}
 
-        {finalExcludePrompt && (
-          <section className="output-block" aria-label="제외 스타일">
-            <div className="output-block-head">
-              <span className="output-block-label">Exclude Styles (부정 태그)</span>
-              <button
-                type="button"
-                className={`copy-mini-btn ${copiedKey === 'exclude' ? 'copied' : ''}`}
-                onClick={() => void handleCopy(finalExcludePrompt, 'exclude', 'Exclude Styles')}
-              >
-                {copiedKey === 'exclude' ? <Check size={13} /> : <Copy size={13} />}
-                {copiedKey === 'exclude' ? '복사됨' : '복사'}
-              </button>
-            </div>
-            <pre className="output-code">{finalExcludePrompt}</pre>
-          </section>
-        )}
-      </div>
-
-      {/* Block 2: Single Clean Lyrics Output with Structure-Only Meta-tags */}
-      {customLyrics.trim() ? (
-        <section className="output-block" aria-label="최종 가사 (구성 메타태그)">
-          <div className="output-block-head">
-            <span className="output-block-label">
-              최종 가사 ([Intro] · [Verse 1] · [Chorus] 구성 태그 전용)
-            </span>
-            <button
-              type="button"
-              className={`copy-mini-btn ${copiedKey === 'lyrics' ? 'copied' : ''}`}
-              onClick={() => void handleCopy(cleanStructuredLyrics, 'lyrics', '최종 가사')}
-            >
-              {copiedKey === 'lyrics' ? <Check size={13} /> : <Copy size={13} />}
-              {copiedKey === 'lyrics' ? '복사됨' : '복사'}
-            </button>
-          </div>
-          <div className="lyrics-output export-lyrics-tall">
-            {cleanStructuredLyrics.split('\n').map((line, i) => {
-              const isMetaTag = /^\[.*\]$/.test(line.trim());
-              return (
-                <div
-                  key={i}
-                  className={isMetaTag ? 'lyric-tag-line' : 'lyric-text-line'}
-                >
-                  {line || '\u00A0'}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : (
+      {isLoading ? (
         <div className="monitor-empty export-empty-box">
-          <h3>아직 1단계에서 생성된 가사가 없습니다</h3>
+          <div className="monitor-empty-icon">
+            <Loader2 size={22} className="spin" />
+          </div>
+          <h3>가사와 테마의 궁합을 검토하고 최종 프롬프트를 생성 중입니다</h3>
           <p>
-            [1. 가사 생성]에서 가사를 먼저 만들면 이곳에 구성 메타태그(`[Intro]`, `[Verse 1]` 등)만 깔끔하게 정리된 최종 가사와 프롬프트가 표시됩니다.
+            장르·곡 구성·보컬 스타일·악기·분위기를 항목별로 정리하고 있습니다 ({activeModelLabel}).
+          </p>
+        </div>
+      ) : !finalBundle ? (
+        <div className="monitor-empty export-empty-box">
+          <div className="monitor-empty-icon">
+            <Sparkles size={20} />
+          </div>
+          <h3>[프롬프트 생성] 버튼을 눌러 최종 결과를 만들어 주세요</h3>
+          <p>
+            1단계에서 만든 가사와 2단계 테마 설정이 잘 맞는지 자동으로 검토한 뒤,
+            <strong> 노래 제목 → 가사 → 항목별 구분 프롬프트</strong> 순서로 깔끔하게 생성합니다.
           </p>
           <button
             type="button"
-            className="monitor-action-btn compact primary"
-            onClick={onGoToLyrics}
-            style={{ marginTop: 6 }}
+            className="btn-primary"
+            style={{ marginTop: 8 }}
+            onClick={onGenerateFinalPrompt}
           >
-            <FileText size={14} />
-            1. 가사 생성으로 이동
+            <Sparkles size={15} />
+            프롬프트 생성
           </button>
+        </div>
+      ) : (
+        <div className="final-bundle-stack">
+          {/* 1. 노래 제목 */}
+          <section className="output-block" aria-label="1. 노래 제목">
+            <div className="output-block-head">
+              <span className="output-block-label">
+                1. 노래 제목
+                <span className="meta-chip highlight" style={{ marginLeft: 6 }}>
+                  {finalBundle.modelLabel
+                    ? finalBundle.modelLabel.toUpperCase()
+                    : finalBundle.engineUsed.toUpperCase()}
+                </span>
+              </span>
+              <button
+                type="button"
+                className={`copy-mini-btn ${copiedKey === 'title' ? 'copied' : ''}`}
+                onClick={() => void handleCopy(finalBundle.songTitle, 'title', '노래 제목')}
+              >
+                {copiedKey === 'title' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'title' ? '복사됨' : '복사'}
+              </button>
+            </div>
+            <div className="song-title-box">
+              <input
+                type="text"
+                className="song-title-input"
+                value={finalBundle.songTitle}
+                onChange={(e) => onUpdateSongTitle(e.target.value)}
+                aria-label="노래 제목 수정"
+              />
+            </div>
+          </section>
+
+          {/* 2. 가사 (심플 구성 메타태그 1개 박스) */}
+          <section className="output-block" aria-label="2. 가사">
+            <div className="output-block-head">
+              <span className="output-block-label">
+                2. 가사 ([Intro] · [Verse 1] · [Chorus] 구성 메타태그)
+              </span>
+              <button
+                type="button"
+                className={`copy-mini-btn ${copiedKey === 'lyrics' ? 'copied' : ''}`}
+                onClick={() => void handleCopy(finalBundle.lyrics, 'lyrics', '가사')}
+              >
+                {copiedKey === 'lyrics' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'lyrics' ? '복사됨' : '복사'}
+              </button>
+            </div>
+            {finalBundle.lyrics ? (
+              <div className="lyrics-output export-lyrics-tall">
+                {finalBundle.lyrics.split('\n').map((line, i) => {
+                  const isMetaTag = /^\[.*\]$/.test(line.trim());
+                  return (
+                    <div
+                      key={i}
+                      className={isMetaTag ? 'lyric-tag-line' : 'lyric-text-line'}
+                    >
+                      {line || '\u00A0'}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="output-code" style={{ color: 'var(--ink-monitor-muted)' }}>
+                (1단계 가사가 없어 연주곡 모드로 생성되었습니다)
+              </div>
+            )}
+          </section>
+
+          {/* 3. 생성 프롬프트 (검토 리포트 + 항목별 구분 프롬프트 + Suno 한줄 복사 + Exclude) */}
+          <section className="output-block" aria-label="3. 생성 프롬프트">
+            <div className="output-block-head">
+              <span className="output-block-label">
+                3. 생성 프롬프트 (항목별 구분)
+              </span>
+              <button
+                type="button"
+                className={`copy-mini-btn ${copiedKey === 'structured' ? 'copied' : ''}`}
+                onClick={() =>
+                  void handleCopy(finalBundle.structuredPrompt, 'structured', '구분 프롬프트')
+                }
+              >
+                {copiedKey === 'structured' ? <Check size={13} /> : <Copy size={13} />}
+                {copiedKey === 'structured' ? '복사됨' : '구분 프롬프트 복사'}
+              </button>
+            </div>
+
+            {/* Compatibility Review Strip */}
+            <div className="review-banner">
+              <div className="review-banner-head">
+                <CheckCircle2 size={14} />
+                <strong>가사 · 테마 궁합 검토: {finalBundle.compatibilityScore}</strong>
+              </div>
+              <ul className="review-points">
+                {finalBundle.compatibilityReview.map((point, idx) => (
+                  <li key={idx}>{point}</li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Categorized Prompt Breakdown */}
+            <div className="breakdown-grid">
+              <div className="breakdown-item">
+                <span className="breakdown-label">장르 (Genre)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.genre}</p>
+              </div>
+              <div className="breakdown-item">
+                <span className="breakdown-label">곡 구성 (Song Structure)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.structure}</p>
+              </div>
+              <div className="breakdown-item">
+                <span className="breakdown-label">보컬 스타일 (Vocal Style)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.vocalStyle}</p>
+              </div>
+              <div className="breakdown-item">
+                <span className="breakdown-label">악기 구성 (Instruments)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.instruments}</p>
+              </div>
+              <div className="breakdown-item">
+                <span className="breakdown-label">분위기 (Mood & Atmosphere)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.mood}</p>
+              </div>
+              <div className="breakdown-item">
+                <span className="breakdown-label">템포 · 조성 · 믹싱 (Tempo / Key / Mix)</span>
+                <p className="breakdown-value">{finalBundle.sectionsBreakdown.tempoAndMix}</p>
+              </div>
+            </div>
+          </section>
+
+          {/* Compact Suno/Udio Paste-Ready Prompt & Exclude */}
+          <div className="export-prompt-grid">
+            <section className="output-block" aria-label="Suno 한줄 Style Prompt">
+              <div className="output-block-head">
+                <span className="output-block-label">
+                  {finalBundle.platform.toUpperCase()} 바로 붙여넣기용 Style Prompt
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span
+                    className={`char-meter ${finalBundle.compactStylePrompt.length > 200 && platform === 'suno' ? 'warn' : ''}`}
+                  >
+                    {finalBundle.compactStylePrompt.length} / {maxGuide}자
+                  </span>
+                  <button
+                    type="button"
+                    className={`copy-mini-btn ${copiedKey === 'compact' ? 'copied' : ''}`}
+                    onClick={() =>
+                      void handleCopy(finalBundle.compactStylePrompt, 'compact', 'Style Prompt')
+                    }
+                  >
+                    {copiedKey === 'compact' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey === 'compact' ? '복사됨' : '복사'}
+                  </button>
+                </div>
+              </div>
+              <pre className="output-code">{finalBundle.compactStylePrompt}</pre>
+            </section>
+
+            {finalBundle.excludePrompt && (
+              <section className="output-block" aria-label="제외 스타일">
+                <div className="output-block-head">
+                  <span className="output-block-label">Exclude Styles (부정 태그)</span>
+                  <button
+                    type="button"
+                    className={`copy-mini-btn ${copiedKey === 'exclude' ? 'copied' : ''}`}
+                    onClick={() =>
+                      void handleCopy(finalBundle.excludePrompt, 'exclude', 'Exclude Styles')
+                    }
+                  >
+                    {copiedKey === 'exclude' ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedKey === 'exclude' ? '복사됨' : '복사'}
+                  </button>
+                </div>
+                <pre className="output-code">{finalBundle.excludePrompt}</pre>
+              </section>
+            )}
+          </div>
         </div>
       )}
     </section>
